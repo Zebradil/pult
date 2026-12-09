@@ -146,9 +146,6 @@ version = "0.1.0"
 [[package]]
 name = "pult-forge-github"
 version = "0.1.0"
-dependencies = [
- "pult-core",
-]
 
 [[package]]
 name = "quote"
