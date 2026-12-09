@@ -1,8 +1,9 @@
 name: CI
 
 # checks.<system> holds the package, the dev shell, rustfmt, clippy and the test suite (see flake.nix), so
-# building the x86_64-linux check set covers all of them. Runs on ubuntu-latest until the repository gets a
-# homelab scale set.
+# building the x86_64-linux check set covers all of them. Linux jobs run on the homelab runner pod, except for
+# fork pull requests, which fall back to ubuntu-latest (paired with GitHub's `all_external_contributors`
+# fork-PR approval policy).
 
 on:
   push:
@@ -27,10 +28,14 @@ jobs:
       discovery-types: checks
       runner-mapping: |
         x86_64-linux:ubuntu-latest
+      self-hosted-runner-mapping: |
+        x86_64-linux:homelab
+      self-hosted-check-runner: homelab
 
   deny:
     name: Audit dependencies
-    runs-on: ubuntu-latest
+    # Fork pull requests never reach the homelab runner.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'homelab' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -27,7 +27,8 @@ permissions:
 jobs:
   release-please:
     name: Maintain release PR
-    runs-on: ubuntu-slim
+    # Push to main and dispatch only, so no fork can reach the self-hosted runner.
+    runs-on: homelab
     steps:
       - name: Exchange OIDC token for GitHub token
         uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
