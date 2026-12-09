@@ -14,8 +14,6 @@ publish = false
 [workspace.dependencies]
 anyhow = "=1.0.105"
 clap = { version = "=4.6.10", features = ["derive"] }
-pult-core = { path = "crates/core" }
-pult-forge-github = { path = "crates/forge-github" }
 
 [profile.release]
 codegen-units = 1

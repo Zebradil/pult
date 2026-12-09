@@ -8,6 +8,3 @@ authors.workspace = true
 repository.workspace = true
 publish.workspace = true
 description = "GitHub forge adapter for pult."
-
-[dependencies]
-pult-core = { workspace = true }
