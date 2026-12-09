@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/forge-github", "crates/cli"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.94"
+version = "0.1.0"
+license = "MIT"
+authors = ["German Lashevich <german.lashevich@gmail.com>"]
+repository = "https://github.com/Zebradil/pult"
+publish = false
+
+[workspace.dependencies]
+anyhow = "=1.0.105"
+clap = { version = "=4.6.10", features = ["derive"] }
+pult-core = { path = "crates/core" }
+pult-forge-github = { path = "crates/forge-github" }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"

@@ -1,0 +1,12 @@
+[package]
+name = "pult-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Forge-neutral core of pult: store, rules, proposals and the command/query API."
+
+[dependencies]

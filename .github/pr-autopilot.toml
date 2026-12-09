@@ -1,0 +1,27 @@
+enabled = true
+
+# Documentation only: the engine never reads this table. It records what onboarding concluded about the
+# repository, and why the policy below looks the way it does.
+[risk]
+# release-please.yml: Conventional Commits drive the release PR, merging it tags vX.Y.Z.
+release_mode      = "release-please"
+# Nothing deploys from main; pult runs from a pinned commit on the work MacBook.
+deploys_from_main = false
+# Skeleton only: the test suite does not exercise dependencies yet. Raise once integration tests exist.
+test_confidence   = "low"
+criticality       = "low"
+
+# The only thing the engine consults. Values are verdicts; an update class that is absent here escalates.
+[policy]
+patch    = "merge"
+minor    = "escalate"
+major    = "escalate"
+digest   = "merge"
+pin      = "merge"
+lockfile = "merge"
+
+[limits]
+max_merges    = 10   # merges per sweep
+max_repairs   = 3    # agent dispatches per sweep
+attempt_cap   = 2    # repair attempts per pull request, then escalate for good
+lease_minutes = 30   # how long one sweep's claim on a pull request lasts; also the repair agent's time limit

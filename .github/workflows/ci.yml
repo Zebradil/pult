@@ -1,0 +1,40 @@
+name: CI
+
+# checks.<system> holds the package, the dev shell, rustfmt, clippy and the test suite (see flake.nix), so
+# building the x86_64-linux check set covers all of them. Runs on ubuntu-latest until the repository gets a
+# homelab scale set.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: &docs
+      - 'docs/**'
+      - '**.md'
+  pull_request:
+    paths-ignore: *docs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: zebradil/nix-ci/.github/workflows/ci.yaml@f28e0fef23c574c570d8d65d0140e6c1ad524263 # v4.4.2
+    with:
+      discovery-types: checks
+      runner-mapping: |
+        x86_64-linux:ubuntu-latest
+
+  deny:
+    name: Audit dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check advisories, bans, licenses, and sources
+        uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
+        with:
+          command: check
