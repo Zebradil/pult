@@ -1,5 +1,6 @@
 //! GitHub forge adapter for pult: the `Forge` trait over the GitHub REST API with blocking `ureq`.
 
+mod adoption;
 mod client;
 mod notifications;
 mod pulls;
@@ -7,7 +8,7 @@ mod repos;
 mod runs;
 
 use pult_core::domain::{Permission, PullFacts, RepoName, Team, Thread, ThreadId, WorkflowRun};
-use pult_core::forge::{Forge, Poll, PollCursor, Result};
+use pult_core::forge::{Forge, OpenPull, Poll, PollCursor, Repository, Result};
 
 use crate::client::Client;
 
@@ -63,5 +64,25 @@ impl Forge for GitHub {
 
     fn permission(&self, repo: &RepoName) -> Result<Option<Permission>> {
         repos::permission(&self.client, repo)
+    }
+
+    fn repositories(&self) -> Result<Vec<Repository>> {
+        adoption::repositories(&self.client)
+    }
+
+    fn workflow_files(&self, repo: &RepoName) -> Result<Vec<String>> {
+        adoption::workflow_files(&self.client, repo)
+    }
+
+    fn latest_release(&self, repo: &RepoName) -> Result<Option<String>> {
+        adoption::latest_release(&self.client, repo)
+    }
+
+    fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {
+        adoption::tag_commit(&self.client, repo, tag)
+    }
+
+    fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
+        adoption::open_pulls(&self.client, repo)
     }
 }
