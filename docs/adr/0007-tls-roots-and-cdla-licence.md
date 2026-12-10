@@ -11,7 +11,7 @@ store, needs ureq's internal provider features) or `native-tls` (OpenSSL on Linu
 
 ## Decision
 
-Keep ureq's default TLS stack, as gh-tamis does on the work MacBook, and add `"CDLA-Permissive-2.0"` to the
+Keep ureq's default TLS stack, as gh-tamis does, and add `"CDLA-Permissive-2.0"` to the
 `deny.toml` allow-list with a comment naming `webpki-roots`. M2 makes that change together with adding `ureq`; until
 then the entry would only produce a "license not encountered" warning.
 

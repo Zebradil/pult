@@ -65,7 +65,7 @@ Unknown keys are errors, so a typo never silently disables a setting. Errors nam
 forge = "github"                    # the only forge in v1
 api_url = "https://api.github.com"  # optional; this is the default
 token = { command = ["gh", "auth", "token", "--user", "alice"] }
-scope = ["alice/*", "octo-org/*"]   # repositories for `owners generate` and `adoption`
+scope = ["alice/*", "octo-org/*"]   # repositories for `adoption`
 ```
 
 - The table key (`github` above) is the connection id. It appears in the store, in `--connection` and in `--json`.
@@ -116,8 +116,9 @@ action = "read"   # optional; default from the tier (§4.4)
 auto = true       # optional; default false (§4.5)
 ```
 
-Validation at load: at least one rule; names non-empty and unique; `when` compiles; `tier` and `action` are known
-names; patterns are `owner/repo` or `owner/*`.
+Validation at load: at least one rule; names non-empty and unique (batches and the audit log key on them); `when`
+compiles; `tier` and `action` are known names. Unknown keys and patterns other than `owner/repo` or `owner/*` load
+with a warning on stderr, as gh-tamis loads them silently; such a pattern matches the repository name literally.
 
 ### 2.5 Generated ownership
 
@@ -247,7 +248,7 @@ non-bool is an error naming the rule and the thread; in `pult sync` it fails the
 | `done` | Mark the thread done; it leaves the forge inbox until new activity. |
 
 A rule's `action` replaces the tier's default. `digest` keeps threads untouched because no digest exists yet
-(gh-tamis parity).
+(gh-tamis parity); the KB requirements table says "mark done" for it, which applies once a digest collects them.
 
 ### 4.5 Automatic rules
 
@@ -297,7 +298,8 @@ Every forge write gets one append-only entry: time, connection, thread id, repos
 At the start of `pult sync` and `pult triage`, pending proposals whose fingerprint differs from the current rules are
 re-evaluated from the mirror, without forge calls (ownership from overrides, `owners.toml` or the cache even when
 stale). A proposal whose rule, tier or action changed is superseded by a new one; otherwise only its fingerprint is
-updated. Decided proposals are never re-evaluated, and re-proposal never runs `notify_command`.
+updated. Decided proposals are never re-evaluated, and re-proposal never runs `notify_command`. A rule error during
+re-proposal aborts the command before anything is written, as in §6.4, naming the rule and the thread.
 
 ## 6 `pult sync`
 
@@ -392,15 +394,17 @@ Patterns are `owner/repo` or `owner/*`, case-insensitive (`octo-org/*` does not 
 
 ### 7.2 Ownership verdict
 
-The live lookup and the generator use one function:
+The live lookup and the generator share steps 1 to 3; step 4 differs:
 
 1. Read CODEOWNERS (on GitHub the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`).
 2. Take the last line whose pattern is `*` (GitHub applies the last match) and the first `@org/team` on it, ignoring
    comments: the primary team. Later teams on the line are backups. Path-specific lines are ignored.
 3. If there is a primary team: owned exactly when it is one of the user's teams (`org/slug`, case-insensitive).
-4. If there is none: owned exactly when the user's permission on the repository is `admin`.
+4. If there is none: the live lookup says not owned, as gh-tamis does; the generator says owned exactly when the
+   user's permission on the repository is `admin`.
 
-Step 4 is pult's reading of "CODEOWNERS and repo permissions"; gh-tamis treats such repositories as not owned
+Step 4 is pult's reading of "CODEOWNERS and repo permissions". It is limited to the generator, whose output the user
+reviews, so live classification keeps gh-tamis parity
 ([ADR 0009](adr/0009-ownership-generated-file-and-overrides.md)).
 
 ### 7.3 `pult owners generate`
