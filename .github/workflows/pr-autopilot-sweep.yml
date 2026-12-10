@@ -23,6 +23,7 @@ concurrency:
 jobs:
   sweep:
     name: Sweep Renovate pull requests
+    # Stays GitHub-hosted: the action runs python3, which the homelab runner image does not ship.
     runs-on: ubuntu-slim
     steps:
       - name: Exchange OIDC token for GitHub token

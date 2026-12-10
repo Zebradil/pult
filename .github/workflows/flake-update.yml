@@ -30,7 +30,8 @@ jobs:
       pull-requests: write
     uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@f28e0fef23c574c570d8d65d0140e6c1ad524263 # v4.4.2
     with:
-      runs-on: ubuntu-latest
+      # Schedule and dispatch only, so no fork can reach the self-hosted runner.
+      runs-on: homelab
       octo-sts-domain: sts.zebradil.dev
       auto-merge: false
       diff-targets: |
