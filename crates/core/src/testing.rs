@@ -9,7 +9,7 @@ use crate::api::ForgeProvider;
 use crate::domain::{
     ConnectionId, Permission, PullFacts, RepoName, SubjectKind, Team, Thread, ThreadId, WorkflowRun,
 };
-use crate::forge::{Forge, ForgeError, Poll, PollCursor, Result};
+use crate::forge::{Forge, ForgeError, OpenPull, Poll, PollCursor, Repository, Result};
 
 /// One call to [`FakeForge`], with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,11 @@ pub enum Call {
     FailedWorkflowRun(ThreadId),
     Codeowners(RepoName),
     Permission(RepoName),
+    Repositories,
+    WorkflowFiles(RepoName),
+    LatestRelease(RepoName),
+    TagCommit(RepoName, String),
+    OpenPulls(RepoName),
 }
 
 /// A `Forge` over canned data that logs every call. Set the public fields before use; script
@@ -42,6 +47,16 @@ pub struct FakeForge {
     pub codeowners: HashMap<RepoName, String>,
     /// `permission`, by repository.
     pub permissions: HashMap<RepoName, Permission>,
+    /// `repositories`.
+    pub repositories: Vec<Repository>,
+    /// `workflow_files`, by repository.
+    pub workflows: HashMap<RepoName, Vec<String>>,
+    /// `latest_release`, by repository.
+    pub releases: HashMap<RepoName, String>,
+    /// `tag_commit`, by repository and tag.
+    pub tags: HashMap<(RepoName, String), String>,
+    /// `open_pulls`, by repository.
+    pub open_pulls: HashMap<RepoName, Vec<OpenPull>>,
     polls: Mutex<VecDeque<Result<Poll>>>,
     failures: Mutex<Vec<(Call, ForgeError)>>,
     calls: Mutex<Vec<Call>>,
@@ -130,6 +145,31 @@ impl Forge for FakeForge {
     fn permission(&self, repo: &RepoName) -> Result<Option<Permission>> {
         self.record(Call::Permission(repo.clone()))?;
         Ok(self.permissions.get(repo).copied())
+    }
+
+    fn repositories(&self) -> Result<Vec<Repository>> {
+        self.record(Call::Repositories)?;
+        Ok(self.repositories.clone())
+    }
+
+    fn workflow_files(&self, repo: &RepoName) -> Result<Vec<String>> {
+        self.record(Call::WorkflowFiles(repo.clone()))?;
+        Ok(self.workflows.get(repo).cloned().unwrap_or_default())
+    }
+
+    fn latest_release(&self, repo: &RepoName) -> Result<Option<String>> {
+        self.record(Call::LatestRelease(repo.clone()))?;
+        Ok(self.releases.get(repo).cloned())
+    }
+
+    fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {
+        self.record(Call::TagCommit(repo.clone(), tag.to_owned()))?;
+        Ok(self.tags.get(&(repo.clone(), tag.to_owned())).cloned())
+    }
+
+    fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
+        self.record(Call::OpenPulls(repo.clone()))?;
+        Ok(self.open_pulls.get(repo).cloned().unwrap_or_default())
     }
 }
 
