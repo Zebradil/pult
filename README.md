@@ -3,7 +3,7 @@
 A forge-neutral control desk over your repositories (Russian пульт, "control desk"): triage notifications by
 rules, see what needs you, and act on it in batches.
 
-Early development: the workspace holds only a skeleton.
+Early development. Behaviour: [docs/spec.md](docs/spec.md); plan and status: [docs/roadmap.md](docs/roadmap.md).
 
 ## Layout
 

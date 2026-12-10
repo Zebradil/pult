@@ -10,3 +10,10 @@ publish.workspace = true
 description = "Forge-neutral core of pult: store, rules, proposals and the command/query API."
 
 [dependencies]
+anyhow = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
