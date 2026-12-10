@@ -17,4 +17,5 @@ and secrets, which belong in `pult.toml`.
 
 - Migrating is copying gh-tamis's `config.toml` to `triage.toml` and writing a short `pult.toml`.
 - The parity test uses gh-tamis's `config.example.toml` verbatim as its fixture.
-- Unknown keys are rejected, so a later gh-tamis key would fail loudly; gh-tamis is feature-frozen.
+- Unknown keys and unusual patterns load with a warning, as gh-tamis loads them silently, so any config gh-tamis
+  accepts also loads in pult. Duplicate rule names stay an error: batches and the audit log key on them.

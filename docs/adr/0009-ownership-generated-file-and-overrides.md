@@ -15,12 +15,13 @@ One file that a generator writes and a human edits needs merge logic to keep the
 - Repositories in neither get the live lookup with the 24 h cache, as in gh-tamis, so new repositories need no
   generator run.
 - The verdict: the primary CODEOWNERS team (first team on the last `*` line) is one of mine; without such a team,
-  my permission is `admin` (spec §7.2). The live lookup and the generator share this function.
+  in the generator only, my permission is `admin` (spec §7.2). The live lookup stops at CODEOWNERS, as gh-tamis
+  does, so live classification keeps parity.
 
 ## Consequences
 
 - "Hand edits win" holds without merging; the generated file shows every verdict and its reason for review.
-- The `admin` fallback is new: gh-tamis calls such repositories not owned. Personal repositories are usually covered
-  by an `owned` pattern anyway; a difference in the live parity run points here. `not_owned` restores gh-tamis's
-  verdict per repository.
+- The `admin` fallback is new and reaches classification only through a generated `owners.toml` the user has
+  reviewed; a parity run without `owners.toml` matches gh-tamis. `not_owned` restores gh-tamis's verdict per
+  repository.
 - The live lookup costs up to two extra calls per new repository (CODEOWNERS locations, permission).
