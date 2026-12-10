@@ -179,8 +179,9 @@ lookups are cached; overrides and `owners.toml` are read fresh each run (§7.1).
 
 ### 3.5 Poll state
 
-Per connection: the poll cursor (opaque, from the forge adapter), `next_poll_at`, and `seeded_at` (the first
-successful sync).
+Per connection: the poll cursor (opaque, from the forge adapter), `next_poll_at`, `seeded_at` (the first
+successful sync), and the user's login as of the last sync that enriched threads (migration `0002-poll-login.sql`).
+Re-proposal (§5.6) needs the login for `direct` and may make no forge call, so it reads the stored one.
 
 ### 3.6 Location and concurrency
 
@@ -339,14 +340,20 @@ enrichment error, fails the run: nothing is stored, the cursor stays, and the ne
 fixed. Without this order, a failure halfway would leave earlier notifications sent and unrecorded, and the next run
 would send them again (gh-tamis 7488207). Then the failed-run lookups of §6.6 run, and one transaction stores the
 mirror, the superseded and new proposals, the cursor and `next_poll_at`. Side effects (§6.5, §6.7) start only after
-that commit.
+that commit. The notifications of §6.7 go first, straight after the commit, so no later failure (a closed
+stdout, an `auto` write) can lose them; failing to write the log never fails the run.
+
+All of this holds per connection: each connection commits on its own. When a connection fails, its changes are not
+stored, the remaining connections still sync, retention (§3.7) still runs, and the run exits 1 at the end with the
+first error, naming the rule and the thread for a rule error.
 
 ### 6.5 Automatic rules
 
-After the commit, every pending proposal of a rule that now has `auto = true` is applied through the command API
-with origin `auto`: not only this run's, so turning `auto` on also clears that rule's backlog at the next sync. A
-`keep` action records the decision without a write. A failed write is logged to stderr and the audit log, and the
-proposal stays pending for the next sync.
+After the commit of a poll that returned changes, every pending proposal of a rule that now has `auto = true` is
+applied through the command API with origin `auto`: not only this run's, so turning `auto` on also clears that rule's
+backlog at the next sync with changes. A `304` ends the connection's run (§6.2) without `auto` writes, so a failing
+write is not retried every minute. A `keep` action records the decision without a write. A failed write is logged to
+stderr and the audit log, and the proposal stays pending for the next sync with changes.
 
 ### 6.6 Links
 
@@ -363,7 +370,9 @@ repository's `/actions` page; a lookup failure is logged and never fails the run
 For each proposal made in this run with tier `notify` on an unread thread, outside a seed run, pult runs
 `notify_command` through the `Sink` seam: an argv template, no shell, placeholders `{repo}`, `{url}` (§6.6),
 `{rule}`, `{reason}` and `{title}`, with `{title}` substituted last since only it might contain a placeholder. An
-empty or absent `notify_command` disables it. A failure is logged and not retried until the thread's next update.
+empty or absent `notify_command` disables it. The command runs with stdin, stdout and stderr closed and is
+killed after 10 s, since it would otherwise hold `sync.lock`. A failure or timeout is logged and not retried until
+the thread's next update.
 
 ### 6.8 Seed run
 
@@ -373,12 +382,17 @@ like any other, so the first `pult triage` walks the backlog. `auto` rules apply
 
 ### 6.9 Output and exit status
 
-- stdout: one line per changed thread: tier, action, rule, repository, kind, reason, `*` when unread, title; `-` for
-  tier, action and rule when none matched. Under launchd this log doubles as the record of proposals.
-- stderr: one summary line per connection that had changes: time, connection id, thread count, counts per tier,
-  `auto` writes, notifications sent.
+- stdout: one line per changed thread, fields separated by single spaces: tier, action, rule, repository, kind,
+  reason, `*` when unread or `-` when read, title; `-` for tier, action and rule when none matched. Control
+  characters in forge text are dropped. Under launchd this log doubles as the record of proposals. Example:
+  `notify keep mention alice/dotfiles Issue mention * Can you check this?`
+- stderr: one summary line per connection that had changes or `auto` applications: time (UTC, whole seconds),
+  connection id, thread count, counts per tier (`none` for no match, zero counts left out), proposals applied by
+  `auto` rules, notifications sent. Example:
+  `2026-12-10T09:00:00Z github: 3 threads (notify 1, list 1, none 1), 0 auto, 1 notified`
 - Exit 0 on success, including `304`, a gated connection and a held lock. A rate limit stores `next_poll_at` at the
-  reset time, prints a note and exits 0. Any other error exits 1.
+  reset time, prints a note and exits 0. Any other error exits 1. A `--connection` that is not in `pult.toml` is a
+  usage error (exit 2).
 
 ## 7 Ownership
 

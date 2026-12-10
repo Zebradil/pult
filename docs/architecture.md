@@ -161,14 +161,16 @@ are independent: one failure does not roll back the others.
 1. CLI: load `pult.toml` and `triage.toml`, open the store (migrating), take `sync.lock`.
 2. Core `sync`: re-propose stale pending proposals (spec §5.6).
 3. Per connection, unless gated (spec §6.1): `Forge::poll_notifications` with the stored cursor.
-4. `NotModified`: store `next_poll_at`, next connection.
+4. `NotModified`: store `next_poll_at`, next connection; no side effects.
 5. `Modified`: diff against the mirror; enrich the changed threads (user, PR facts in parallel, ownership).
-6. Build rule variables and classify every changed thread. An error ends the run here with nothing stored.
+6. Build rule variables and classify every changed thread. An error ends this connection here with nothing
+   stored; the other connections go on and the run fails at the end (spec §6.4).
 7. Look up failed workflow runs for kept `CheckSuite` threads.
-8. One transaction: mirror upserts, superseded and new proposals, cursor, `next_poll_at`, `seeded_at`.
-9. Side effects: `api.act` for pending proposals of `auto` rules; `Sink::notify` for this run's new `notify`
-   proposals on unread threads (not in a seed run).
-10. Prune (spec §3.7), print the log and summary.
+8. One transaction: mirror upserts, superseded and new proposals, cursor, `next_poll_at`, `seeded_at`, and the
+   user's login (`PollState.login`, read by re-proposal).
+9. Side effects: first `Sink::notify` for this run's new `notify` proposals on unread threads (not in a seed run),
+   then the log lines, then `api.act` for pending proposals of `auto` rules, then the summary.
+10. After all connections: prune (spec §3.7).
 
 ### 5.2 `pult triage`
 
