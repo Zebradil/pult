@@ -13,9 +13,15 @@ description = "Forge-neutral core of pult: store, rules, proposals and the comma
 anyhow = { workspace = true }
 cel = { workspace = true }
 jiff = { workspace = true }
+rusqlite = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 
+[features]
+# `pult_core::testing` (`FakeForge`) for other crates' tests; core's own tests get it via cfg(test).
+testing = []
+
 [dev-dependencies]
-serde_json = { workspace = true }
+tempfile = { workspace = true }
