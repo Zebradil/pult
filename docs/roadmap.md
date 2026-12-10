@@ -11,7 +11,7 @@ milestone: [architecture.md §2](architecture.md#2-modules-and-ownership); how a
 | M0 | Spec, architecture, ADRs, roadmap, handover; `domain` and `forge` modules in core; flake source filter | all | — | 0 | done |
 | M1 | Core: config and state directories, `pult.toml` connections, secret references, SQLite store with migrations, mirror, poll state, ownership cache, proposals, decisions, overrides, audit log, retention, command/query API, `FakeForge` | §2.1–§2.3, §3, §5.1–§5.5, §8.4, §9.1–§9.3 (API side), §10.3 (row shapes) | M0 | 1 | in progress |
 | M2 | GitHub adapter: `Forge` impl (conditional polling, PR facts, user and teams, mark read and done, failed workflow run lookup, CODEOWNERS, permission), httpmock tests, `CDLA-Permissive-2.0` in `deny.toml` | §3.1–§3.3, §6.2, §6.6, §7.2 (forge side) | M0 | 1 | in progress |
-| M3 | Rules: `triage.toml`, CEL engine, rule variables, `action` and `auto`, fingerprint; ownership patterns, CODEOWNERS primary team, verdict, resolution order, `owners.toml` read and write; gh-tamis parity test | §2.4, §2.5, §4, §7.1, §7.2 | M0 | 1 | in progress |
+| M3 | Rules: `triage.toml`, CEL engine, rule variables, `action` and `auto`, fingerprint; ownership patterns, CODEOWNERS primary team, verdict, resolution order, `owners.toml` read and write; gh-tamis parity test | §2.4, §2.5, §4, §7.1, §7.2 | M0 | 1 | done |
 | M4 | `pult sync`: orchestration, classify-first, thread-update reset, re-proposal, `auto` apply, `Sink` and `NotifyCommand`, seed, CI links, output; `pult owners generate`; CLI layout with every subcommand (stubs for wave 3), `term.rs`, lazy forges; CLI smoke tests | §5.4, §5.6, §6, §7.3, §10.4 | M1, M2, M3 | 2 | planned |
 | M5 | `pult triage`: batches, table, line commands, snapshot apply, TTY refusal, filters, `--limit`, `--json` | §8, §10.1–§10.3, §10.5 | M4 | 3 | planned |
 | M6 | `pult inbox`: attention items, order, `d`/`r` commands, no-terminal output, filters, `--json` | §9, §10 | M4 | 3 | planned |
@@ -42,3 +42,4 @@ parallel; wave 4 is M7.
   `cargo deny check` runs found `mockito` (MPL-2.0 via `colored`), `chrono` (RUSTSEC-2026-0543, unmaintained) and
   `webpki-roots` (CDLA-Permissive-2.0) blocking; ADRs 0004, 0006 and 0007 settle each.
 - 2026-12-10: M0 landed. Wave 1 (M1, M2, M3) started.
+- 2026-12-10: M3 landed (`cb05d8b`). Flake `checks.test` fixed to run the tests (`17e61aa`).
