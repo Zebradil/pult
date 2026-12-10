@@ -20,7 +20,8 @@ Updated 2026-12-10 06:25 UTC.
     text; unknown `--connection` exits 2 now (update its test). Its pty test needs `script` (util-linux) in the
     flake's test check, else it skips.
   - M5 `pult triage`: branch `wt/261210-053426-m5-triage` (`8de4d15`), reviewed and fixed, not rebased or gated.
-  - M8 adoption: branch `wt/261210-053428-m8-adoption`, implementer done, Opus review running.
+  - M8 adoption: branch `wt/261210-053428-m8-adoption`, reviewed; fix list in the session scratchpad
+    `m8-fixes.md` (escapes, URL encoding, `owner/*` scope listing, commented lines, case, renovate prefix).
   - All three edit the stub list in `crates/cli/tests/smoke.rs` and add `serde_json` to `crates/cli/Cargo.toml`.
 - Paused at 83 % usage (06:20 UTC); nothing new starts until the reset at 10:30 UTC. Wake-up cron `fc901dbe` at
   10:34 UTC (session-only). Usage watcher stopped (memory); usage is read by hand.
