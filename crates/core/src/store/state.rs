@@ -17,6 +17,9 @@ pub struct PollState {
     pub next_poll_at: Option<Timestamp>,
     /// The first successful sync; `None` until the seed run commits (§6.8).
     pub seeded_at: Option<Timestamp>,
+    /// The user's login as of the last sync that enriched threads; re-proposal computes
+    /// `direct` from it without a forge call (§5.6).
+    pub login: Option<String>,
 }
 
 /// A cached live ownership verdict.
@@ -52,6 +55,7 @@ impl Store {
                             .map_err(|e| conversion("cursor", e))?,
                         next_poll_at: opt_timestamp(row, "next_poll_at")?,
                         seeded_at: opt_timestamp(row, "seeded_at")?,
+                        login: row.get("login")?,
                     })
                 },
             )
@@ -62,13 +66,14 @@ impl Store {
     /// Replace the poll state of a connection.
     pub fn set_poll_state(&self, connection: &ConnectionId, state: &PollState) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO poll_state (connection, cursor, next_poll_at, seeded_at)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR REPLACE INTO poll_state (connection, cursor, next_poll_at, seeded_at, login)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 connection.0,
                 serde_json::to_string(&state.cursor)?,
                 state.next_poll_at.map(Nanos),
                 state.seeded_at.map(Nanos),
+                state.login,
             ],
         )?;
         Ok(())
@@ -134,6 +139,7 @@ mod tests {
             },
             next_poll_at: Some("2026-12-10T09:01:00Z".parse().unwrap()),
             seeded_at: Some("2026-12-10T09:00:00.123456Z".parse().unwrap()),
+            login: Some("alice".into()),
         };
         store.set_poll_state(&github, &state).unwrap();
         assert_eq!(store.poll_state(&github).unwrap(), Some(state));

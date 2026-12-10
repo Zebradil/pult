@@ -9,6 +9,7 @@ use jiff::Timestamp;
 
 use crate::domain::{Action, ConnectionId, RepoName, Thread, Tier};
 use crate::forge::Forge;
+use crate::owners;
 use crate::store::{AuditEntry, Override, Proposal, ProposalStatus, Store};
 
 pub use crate::store::{AttentionItem, Origin, ProposalRow, ThreadKey};
@@ -383,15 +384,7 @@ fn keeps<T: PartialEq>(wanted: &[T], value: &T) -> bool {
 }
 
 fn keeps_repo(patterns: &[String], repo: &RepoName) -> bool {
-    patterns.is_empty() || patterns.iter().any(|p| repo_matches(p, repo))
-}
-
-/// `owner/*` or `owner/repo`, case-insensitive.
-fn repo_matches(pattern: &str, repo: &RepoName) -> bool {
-    match pattern.strip_suffix("/*") {
-        Some(owner) => repo.owner().eq_ignore_ascii_case(owner),
-        None => repo.0.eq_ignore_ascii_case(pattern),
-    }
+    patterns.is_empty() || patterns.iter().any(|p| owners::matches(p, &repo.0))
 }
 
 #[cfg(test)]

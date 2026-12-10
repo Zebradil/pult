@@ -28,7 +28,10 @@ pub use triage::{
 };
 
 /// Schema migrations in order; `PRAGMA user_version` counts the applied ones. Append only.
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001-initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001-initial.sql"),
+    include_str!("../../migrations/0002-poll-login.sql"),
+];
 
 /// A thread of a connection: the key of the mirror.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
