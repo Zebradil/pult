@@ -234,7 +234,7 @@ fn owners_generate_writes_the_file() {
 fn unimplemented_commands_fail_cleanly() {
     let server = MockServer::start();
     let setup = Setup::new(&server);
-    for command in ["triage", "inbox", "adoption"] {
+    for command in ["triage", "inbox"] {
         let (out, _, stderr) = setup.pult(&[command, "--json"]);
         assert_eq!(out.status.code(), Some(1), "{command}");
         assert!(stderr.contains("not implemented yet"), "{stderr}");
