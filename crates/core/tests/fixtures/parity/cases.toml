@@ -1,0 +1,522 @@
+# Synthetic rule variables. `rule` and `tier` are the output of gh-tamis 7488207 Rules::classify over
+# config.toml (a throwaway harness), not derived by hand: regenerate them the same way.
+
+[[case]]
+name = "gh-tamis: bot release PR in owned repo"
+rule = "own-release"
+tier = "digest"
+
+[case.vars]
+title = "chore(main): release 1.2.0"
+bot = true
+owned = true
+
+[[case]]
+name = "gh-tamis: bot Helm update titled release in owned repo"
+rule = "bot-owned"
+tier = "list"
+
+[case.vars]
+title = "Update Helm release app to v8"
+bot = true
+owned = true
+
+[[case]]
+name = "mention on open human PR"
+rule = "mention"
+tier = "notify"
+
+[case.vars]
+reason = "mention"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Fix parser"
+unread = true
+author = "bob"
+state = "open"
+
+[[case]]
+name = "mention beats merged state"
+rule = "mention"
+tier = "notify"
+
+[case.vars]
+reason = "mention"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Fix parser"
+author = "bob"
+state = "merged"
+
+[[case]]
+name = "mention on issue with non-ASCII title"
+rule = "mention"
+tier = "notify"
+
+[case.vars]
+reason = "mention"
+kind = "Issue"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "Ünïcode — ошибка"
+unread = true
+
+[[case]]
+name = "reason compared case-sensitively"
+rule = "human-foreign"
+tier = "digest"
+
+[case.vars]
+reason = "Mention"
+kind = "Issue"
+repo = "example/repo"
+owner = "example"
+title = "Question"
+
+[[case]]
+name = "merged PR I only subscribed to"
+rule = "resolved-uninvolved"
+tier = "clear"
+
+[case.vars]
+reason = "subscribed"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "Bump deps"
+author = "bob"
+state = "merged"
+owned = true
+
+[[case]]
+name = "closed bot PR with team review request"
+rule = "resolved-uninvolved"
+tier = "clear"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "octo-org/web"
+owner = "octo-org"
+title = "chore(deps): update rust"
+author = "renovate[bot]"
+bot = true
+state = "closed"
+requested_teams = ["frontend"]
+
+[[case]]
+name = "merged PR with direct review request"
+rule = "resolved-uninvolved"
+tier = "clear"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Refactor"
+author = "bob"
+state = "merged"
+direct = true
+
+[[case]]
+name = "closed PR via team mention"
+rule = "resolved-uninvolved"
+tier = "clear"
+
+[case.vars]
+reason = "team_mention"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Docs"
+author = "bob"
+state = "closed"
+
+[[case]]
+name = "my merged PR"
+rule = "resolved-involved"
+tier = "list"
+
+[case.vars]
+reason = "author"
+kind = "PullRequest"
+repo = "alice/dotfiles"
+owner = "alice"
+title = "Add zsh config"
+author = "alice"
+state = "merged"
+owned = true
+
+[[case]]
+name = "closed PR I commented on"
+rule = "resolved-involved"
+tier = "list"
+
+[case.vars]
+reason = "comment"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Proposal"
+author = "bob"
+state = "closed"
+
+[[case]]
+name = "merged PR I subscribed to manually"
+rule = "resolved-involved"
+tier = "list"
+
+[case.vars]
+reason = "manual"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Feature"
+author = "bob"
+state = "merged"
+
+[[case]]
+name = "merged PR assigned to me by a bot"
+rule = "resolved-involved"
+tier = "list"
+
+[case.vars]
+reason = "assign"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "chore(main): release 2.0.0"
+author = "release-bot"
+bot = true
+state = "merged"
+owned = true
+
+[[case]]
+name = "failed workflow run"
+rule = "ci-failure"
+tier = "notify"
+
+[case.vars]
+reason = "ci_activity"
+kind = "CheckSuite"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "CI workflow run failed for main branch"
+unread = true
+owned = true
+
+[[case]]
+name = "failed workflow run in foreign repo"
+rule = "ci-failure"
+tier = "notify"
+
+[case.vars]
+reason = "ci_activity"
+kind = "CheckSuite"
+repo = "example/repo"
+owner = "example"
+title = "Release workflow run failed for v1 branch"
+
+[[case]]
+name = "succeeded workflow run"
+rule = "ci"
+tier = "list"
+
+[case.vars]
+reason = "ci_activity"
+kind = "CheckSuite"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "CI workflow run succeeded for main branch"
+owned = true
+
+[[case]]
+name = "contains is case-sensitive"
+rule = "ci"
+tier = "list"
+
+[case.vars]
+reason = "ci_activity"
+kind = "CheckSuite"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "CI workflow run Failed for main branch"
+
+[[case]]
+name = "release in owned repo"
+rule = "own-release"
+tier = "digest"
+
+[case.vars]
+reason = "subscribed"
+kind = "Release"
+repo = "alice/ci-kit"
+owner = "alice"
+title = "v1.4.0"
+unread = true
+owned = true
+
+[[case]]
+name = "bot release PR without scope"
+rule = "own-release"
+tier = "digest"
+
+[case.vars]
+reason = "subscribed"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "chore: release 3.1.0"
+author = "release-bot"
+bot = true
+state = "open"
+owned = true
+
+[[case]]
+name = "release in foreign repo"
+rule = "human-foreign"
+tier = "digest"
+
+[case.vars]
+reason = "subscribed"
+kind = "Release"
+repo = "example/repo"
+owner = "example"
+title = "v2.0.0"
+
+[[case]]
+name = "human release PR in owned repo"
+rule = "human-owned"
+tier = "notify"
+
+[case.vars]
+reason = "subscribed"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "chore(main): release 1.0.0"
+author = "bob"
+state = "open"
+owned = true
+
+[[case]]
+name = "release regex needs prefix at start"
+rule = "bot-owned"
+tier = "list"
+
+[case.vars]
+reason = "subscribed"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "revert chore(main): release 1.0.0"
+author = "renovate[bot]"
+bot = true
+state = "open"
+owned = true
+
+[[case]]
+name = "direct review request from human"
+rule = "direct-review"
+tier = "notify"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Add feature"
+unread = true
+author = "bob"
+state = "open"
+direct = true
+
+[[case]]
+name = "direct review request on draft"
+rule = "direct-review"
+tier = "notify"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "WIP"
+author = "bob"
+state = "open"
+draft = true
+direct = true
+requested_teams = ["platform"]
+
+[[case]]
+name = "direct review request from bot in owned repo"
+rule = "bot-owned"
+tier = "list"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "chore(deps): update serde"
+author = "renovate[bot]"
+bot = true
+state = "open"
+direct = true
+owned = true
+
+[[case]]
+name = "bot PR in owned repo"
+rule = "bot-owned"
+tier = "list"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "chore(deps): update jiff"
+author = "dependabot[bot]"
+bot = true
+state = "open"
+owned = true
+requested_teams = ["platform"]
+
+[[case]]
+name = "bot PR in foreign repo"
+rule = "bot-foreign"
+tier = "on-demand"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "octo-org/web"
+owner = "octo-org"
+title = "chore(deps): update react"
+author = "renovate[bot]"
+bot = true
+state = "open"
+requested_teams = ["frontend", "backup"]
+
+[[case]]
+name = "bot release PR in foreign repo"
+rule = "bot-foreign"
+tier = "on-demand"
+
+[case.vars]
+reason = "subscribed"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "chore(main): release 1.2.0"
+author = "release-bot"
+bot = true
+state = "open"
+
+[[case]]
+name = "direct review request from bot in foreign repo"
+rule = "bot-foreign"
+tier = "on-demand"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "example/repo"
+owner = "example"
+title = "Bump"
+author = "renovate[bot]"
+bot = true
+state = "open"
+direct = true
+
+[[case]]
+name = "human PR in owned repo"
+rule = "human-owned"
+tier = "notify"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "Add endpoint"
+author = "bob"
+state = "open"
+owned = true
+requested_teams = ["platform"]
+
+[[case]]
+name = "issue in owned repo"
+rule = "human-owned"
+tier = "notify"
+
+[case.vars]
+reason = "subscribed"
+kind = "Issue"
+repo = "alice/dotfiles"
+owner = "alice"
+title = "Broken link"
+unread = true
+owned = true
+
+[[case]]
+name = "unknown subject kind in owned repo"
+rule = "human-owned"
+tier = "notify"
+
+[case.vars]
+reason = "security_alert"
+kind = "RepositoryVulnerabilityAlert"
+repo = "octo-org/api"
+owner = "octo-org"
+title = "Vulnerable dependency"
+owned = true
+
+[[case]]
+name = "discussion in foreign repo"
+rule = "human-foreign"
+tier = "digest"
+
+[case.vars]
+reason = "subscribed"
+kind = "Discussion"
+repo = "example/repo"
+owner = "example"
+title = "Roadmap"
+
+[[case]]
+name = "team review request in foreign repo"
+rule = "human-foreign"
+tier = "digest"
+
+[case.vars]
+reason = "review_requested"
+kind = "PullRequest"
+repo = "octo-org/web"
+owner = "octo-org"
+title = "Redesign"
+author = "bob"
+state = "open"
+requested_teams = ["frontend"]
+
+[[case]]
+name = "commit comment"
+rule = "human-foreign"
+tier = "digest"
+
+[case.vars]
+reason = "comment"
+kind = "Commit"
+repo = "example/repo"
+owner = "example"
+title = "Typo"
+
+[[case]]
+name = "all variables empty"
+rule = "human-foreign"
+tier = "digest"
+
+[case.vars]

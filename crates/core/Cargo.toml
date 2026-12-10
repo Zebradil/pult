@@ -11,9 +11,11 @@ description = "Forge-neutral core of pult: store, rules, proposals and the comma
 
 [dependencies]
 anyhow = { workspace = true }
+cel = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+toml = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
