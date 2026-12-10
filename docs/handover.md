@@ -5,25 +5,28 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-10 05:40 UTC.
+Updated 2026-12-10 06:12 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
-  M2, M3 (wave 1), each reviewed and fixed; gate green with 78 tests.
-- M4 `pult sync`: branch `wt/261210-012330-m4-sync`, worktree `.worktrees/wt-261210-012330-m4-sync`. Implementer
-  done (4 commits), gate green; Opus review running. Open: docs for the login migration (`0002-poll-login.sql`)
-  and the sync log format; `notify_command` has no timeout.
-- Wave 3 started on M4's tip (before M4 lands, to save time); each gets rebased onto the integration branch once
-  M4 lands, applying only its own diff:
-  - M5 `pult triage`: branch `wt/261210-053426-m5-triage`, worktree `.worktrees/wt-261210-053426-m5-triage`.
-  - M6 `pult inbox`: branch `wt/261210-053427-m6-inbox`, worktree `.worktrees/wt-261210-053427-m6-inbox`.
-  - M8 adoption: branch `wt/261210-053428-m8-adoption`, worktree `.worktrees/wt-261210-053428-m8-adoption`.
-- Shared implementer rules: `impl-common.md` in the session scratchpad (worktree only, own files, commit per step,
-  gate, disk, wave 3 notes, 300-word report). If lost: they repeat "Cautions" below plus the gate.
-- Wake-ups: fallback cron `950c2765` at 11:07 UTC (session-only); usage watcher (background shell) exits at 80 %.
-  Window reset at 05:30 UTC.
-- Next: M4 fix round and landing; then gate, review and land M5, M6, M8; then M7 (TUI).
+  M2, M3 (wave 1), each reviewed and fixed.
+- M4 `pult sync`: branch `wt/261210-012330-m4-sync` (tip `3f7e984`), worktree `.worktrees/wt-261210-012330-m4-sync`.
+  Reviewed, fix round done, gate green (109 tests); verification pass by the reviewer running. Land next.
+- Wave 3, built on M4's tip; each gets rebased onto the integration branch after M4 lands, applying only its own
+  diff (`git diff <M4 tip> <branch>`). All three edit one line of M4's `crates/cli/tests/smoke.rs` (the stub
+  list) and add `serde_json` to `crates/cli/Cargo.toml`: trivial conflicts.
+  - M5 `pult triage`: branch `wt/261210-053426-m5-triage`, reviewed, fix round committed (`8de4d15`), not gated
+    after the fixes.
+  - M6 `pult inbox`: branch `wt/261210-053427-m6-inbox`, reviewed, part 1 of its fixes committed (`8ea1e48`).
+    Part 2 after M4 lands: use `term::clean` for outcome lines and error text, unknown `--connection` exits 2.
+    Its pty test needs `script` (util-linux) in the flake's test check, else it skips.
+  - M8 adoption: branch `wt/261210-053428-m8-adoption`, implementer done, Opus review running.
+- Memory: the VM has 7.8 GB; four parallel cargo builds ran it out and Claude Code killed background shells,
+  including the usage watcher. Run gates one at a time; reviewers build with `-j 2`.
+- Wake-ups: fallback cron `950c2765` at 11:07 UTC (session-only). Usage watcher stopped (memory); usage is read by
+  hand before each step. Window at 76 % on 06:09 UTC, resets 10:30 UTC.
+- Next: land M4; rebase, gate and land M5, M6 (after part 2), M8 (after its fix round); then M7 (TUI).
 - Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes and scratch builds go under
-  `~/.cache/pult-probes/`, and gates run one at a time.
+  `~/.cache/pult-probes/`.
 
 ## How a milestone runs
 
