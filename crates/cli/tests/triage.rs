@@ -182,3 +182,31 @@ fn json_applies_the_filters() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown connection \"gitlab\""));
 }
+
+#[test]
+fn limit_zero_is_a_usage_error() {
+    let dir = setup();
+    let out = pult(&dir, &["triage", "--json", "--limit", "0"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn a_rule_error_in_re_proposal_changes_nothing() {
+    let dir = setup();
+    let broken =
+        format!("[[rule]]\nname = \"broken\"\nwhen = 'title'\ntier = \"list\"\n{TRIAGE_TOML}");
+    fs::write(dir.path().join("config/triage.toml"), broken).unwrap();
+    let pending = || {
+        Store::open(&dir.path().join("state"))
+            .unwrap()
+            .pending_proposals()
+            .unwrap()
+    };
+    let before = pending();
+    let out = pult(&dir, &["triage", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("rule \"broken\""), "{stderr}");
+    assert_eq!(pending(), before);
+}
