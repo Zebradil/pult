@@ -10,7 +10,9 @@ Updated 2026-12-10 01:28 UTC.
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
   M2, M3 (wave 1 complete), each reviewed and fixed; gate green with 78 tests.
 - Wave 2 in flight: M4 `pult sync`, Opus implementer, branch `wt/261210-012330-m4-sync`, worktree
-  `.worktrees/wt-261210-012330-m4-sync`. Not yet gated or reviewed.
+  `.worktrees/wt-261210-012330-m4-sync`. Implementer finished (4 commits, gate passed in its worktree); review waits
+  for the usage reset. Open: docs for the login migration (`0002-poll-login.sql`) and the sync log format;
+  `notify_command` has no timeout.
 - Shared implementer rules: `impl-common.md` in the session scratchpad (worktree only, own files, commit per step,
   gate, disk, 300-word report). If lost: they repeat "Cautions" below plus the gate.
 - Paused at 80 % usage (01:27 UTC): nothing new starts until the reset. Wake-up cron `cf5c2ca7` at 05:34 UTC
