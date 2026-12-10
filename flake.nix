@@ -92,7 +92,11 @@
             workspaceArgs // { cargoClippyExtraArgs = "--all-targets -- -D warnings"; }
           );
           test = craneLib.cargoTest (
-            workspaceArgs // { cargoTestExtraArgs = "--all-targets --no-fail-fast"; }
+            workspaceArgs
+            // {
+              doCheck = true;
+              cargoTestExtraArgs = "--all-targets --no-fail-fast";
+            }
           );
         }
       );
