@@ -1164,6 +1164,7 @@ dependencies = [
  "anyhow",
  "cel",
  "jiff",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
