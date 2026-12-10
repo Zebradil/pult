@@ -1,0 +1,10 @@
+{
+  "number": 7,
+  "html_url": "https://github.com/example/repo/pull/7",
+  "state": "closed",
+  "merged_at": "2026-12-01T11:00:00Z",
+  "draft": true,
+  "user": { "login": "renovate[bot]", "type": "Bot" },
+  "requested_reviewers": [{ "login": "alice", "type": "User" }],
+  "requested_teams": [{ "slug": "core", "name": "Core" }]
+}
