@@ -5,24 +5,22 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-10 02:05 UTC.
+Updated 2026-12-10 01:25 UTC.
 
-- Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0
-  (`feat(core): domain model and Forge trait (M0)` and its docs), M3 (`feat(core): CEL triage rules, ownership and
-  gh-tamis parity (M3)`).
-- Wave 1 in flight, one Opus implementer each, background; M1 and M2 are in their review fix rounds:
-  - M1 core: branch `wt/261210-003445-m1-core`, worktree `.worktrees/wt-261210-003445-m1-core`.
-  - M2 forge-github: branch `wt/261210-003446-m2-forge-github`, worktree `.worktrees/wt-261210-003446-m2-forge-github`.
+- Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
+  M2, M3 (wave 1 complete), each reviewed and fixed; gate green with 78 tests.
+- Wave 2 in flight: M4 `pult sync`, Opus implementer, branch `wt/261210-012330-m4-sync`, worktree
+  `.worktrees/wt-261210-012330-m4-sync`. Not yet gated or reviewed.
 - Shared implementer rules: `impl-common.md` in the session scratchpad (worktree only, own files, commit per step,
-  gate, 300-word report). If lost: they repeat "Cautions" below plus the gate.
-- Wake-ups: fallback cron `e1578369` at 05:47 UTC (session-only).
-- Next: land M1 and M2 after their fix rounds (rebase onto the tip; `lib.rs`, `Cargo.toml`, `Cargo.lock` conflict
-  as expected), then wave 2 (M4).
-- M4 notes: `Triage::fingerprint` covers triage.toml only; combine it with an `owners.toml` hash for §5.6. M3 rule
-  errors name the rule only; sync adds the thread id (§4.3). Writing `owners.toml` atomically is M4's. M1's
-  `api.rs` has its own repo-pattern matcher: switch it to `owners::matches`. Secret caching once per process
-  belongs in M4's `ForgeProvider`.
-- Disk: `/tmp` is a 3.9 GB root filesystem; probes and scratch builds go under `~/.cache/pult-probes/`.
+  gate, disk, 300-word report). If lost: they repeat "Cautions" below plus the gate.
+- Wake-ups: fallback cron `e1578369` at 05:47 UTC (session-only); usage watcher (background shell) exits at 80 %.
+- Five-hour window at 73 % on 01:23 UTC, resets 05:30 UTC.
+- Next: gate and review M4, land it, then wave 3 (M5, M6, M8 in parallel).
+- M4 notes: `Triage::fingerprint` covers triage.toml only; M4 combines it with an `owners.toml` hash for §5.6. M3
+  rule errors name the rule only; sync adds the thread id (§4.3). M1's `api.rs` repo-pattern matcher should use
+  `owners::matches`. Secret caching once per process belongs in M4's `ForgeProvider`.
+- Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes and scratch builds go under
+  `~/.cache/pult-probes/`, and gates run one at a time.
 
 ## How a milestone runs
 
