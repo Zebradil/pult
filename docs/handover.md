@@ -5,7 +5,7 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-10 01:25 UTC.
+Updated 2026-12-10 01:28 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
   M2, M3 (wave 1 complete), each reviewed and fixed; gate green with 78 tests.
@@ -13,8 +13,9 @@ Updated 2026-12-10 01:25 UTC.
   `.worktrees/wt-261210-012330-m4-sync`. Not yet gated or reviewed.
 - Shared implementer rules: `impl-common.md` in the session scratchpad (worktree only, own files, commit per step,
   gate, disk, 300-word report). If lost: they repeat "Cautions" below plus the gate.
-- Wake-ups: fallback cron `e1578369` at 05:47 UTC (session-only); usage watcher (background shell) exits at 80 %.
-- Five-hour window at 73 % on 01:23 UTC, resets 05:30 UTC.
+- Paused at 80 % usage (01:27 UTC): nothing new starts until the reset. Wake-up cron `cf5c2ca7` at 05:34 UTC
+  (session-only; the fallback cron was replaced by it). M4 runs on meanwhile.
+- Five-hour window at 80 % on 01:27 UTC, resets 05:30 UTC.
 - Next: gate and review M4, land it, then wave 3 (M5, M6, M8 in parallel).
 - M4 notes: `Triage::fingerprint` covers triage.toml only; M4 combines it with an `owners.toml` hash for §5.6. M3
   rule errors name the rule only; sync adds the thread id (§4.3). M1's `api.rs` repo-pattern matcher should use
