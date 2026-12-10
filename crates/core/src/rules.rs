@@ -241,7 +241,7 @@ fn unknown_keys(table: &toml::Table, known: &[&str], prefix: &str) -> Vec<String
 }
 
 /// FNV-1a, 64 bit: std's hashers are not stable across Rust releases.
-struct Fnv(u64);
+pub(crate) struct Fnv(pub(crate) u64);
 
 impl Default for Fnv {
     fn default() -> Self {
@@ -251,7 +251,7 @@ impl Default for Fnv {
 
 impl Fnv {
     /// Length-prefixed, so field boundaries are part of the hash.
-    fn field(&mut self, s: &str) {
+    pub(crate) fn field(&mut self, s: &str) {
         for b in (s.len() as u64).to_le_bytes().iter().chain(s.as_bytes()) {
             self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
         }
