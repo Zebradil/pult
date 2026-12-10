@@ -1,0 +1,14 @@
+# Smoke-test rules; the test fills in @NOTIFY@ with its own binary, whose `notify_helper` test
+# records the arguments it gets.
+owned = ["alice/*"]
+notify_command = ["@NOTIFY@", "--exact", "notify_helper", "--", "{repo}", "{rule}", "{url}", "{title}"]
+
+[[rule]]
+name = "mention"
+when = 'reason == "mention"'
+tier = "notify"
+
+[[rule]]
+name = "mine"
+when = 'owned'
+tier = "list"

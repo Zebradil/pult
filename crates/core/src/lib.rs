@@ -6,9 +6,12 @@ pub mod api;
 pub mod config;
 pub mod domain;
 pub mod forge;
+pub mod generate;
 pub mod owners;
 pub mod rules;
 pub mod secret;
+pub mod sink;
 pub mod store;
+pub mod sync;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

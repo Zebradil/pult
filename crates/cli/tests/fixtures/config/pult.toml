@@ -1,0 +1,5 @@
+# Smoke-test connection; the test fills in @API_URL@ with its mock server.
+[connections.github]
+forge = "github"
+api_url = "@API_URL@"
+token = { env = "PULT_SMOKE_TOKEN" }
