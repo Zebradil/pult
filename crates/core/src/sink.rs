@@ -93,9 +93,18 @@ mod tests {
     #[test]
     fn fills_placeholders_title_last() {
         let cmd = NotifyCommand::new(
-            ["n", "-t", "{repo}: {rule}", "-m", "{title}", "-o", "{url}", "{reason}"]
-                .map(String::from)
-                .to_vec(),
+            [
+                "n",
+                "-t",
+                "{repo}: {rule}",
+                "-m",
+                "{title}",
+                "-o",
+                "{url}",
+                "{reason}",
+            ]
+            .map(String::from)
+            .to_vec(),
         )
         .unwrap();
         assert_eq!(

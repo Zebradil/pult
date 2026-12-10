@@ -43,7 +43,9 @@ pub fn lock(state_dir: &Path) -> Result<Option<File>> {
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(e).with_context(|| format!("locking {}", path.display())),
+        Err(TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("locking {}", path.display()))
+        }
     }
 }
 
@@ -296,14 +298,7 @@ impl<'a> Syncer<'a> {
         let mut teams: Option<Vec<Team>> = None;
         let repos: BTreeSet<&RepoName> = fresh.iter().map(|t| &t.repo).collect();
         for repo in repos {
-            let known = known_owned(
-                self.store,
-                self.triage,
-                self.owners,
-                conn,
-                repo,
-                Some(now),
-            )?;
+            let known = known_owned(self.store, self.triage, self.owners, conn, repo, Some(now))?;
             let verdict = match known {
                 Some(o) => o,
                 None => {
@@ -383,7 +378,8 @@ impl<'a> Syncer<'a> {
                 self.store.cache_ownership(conn, repo, o)?;
             }
             for (key, updated_at, run) in &runs {
-                self.store.set_workflow_run(key, *updated_at, run.as_ref())?;
+                self.store
+                    .set_workflow_run(key, *updated_at, run.as_ref())?;
             }
             for c in &changed {
                 let Some(r) = c.rule else { continue };
@@ -547,8 +543,7 @@ fn fetch_pulls(
                 .collect()
         });
         for ((repo, n), result) in chunk.iter().zip(results) {
-            let facts =
-                result.with_context(|| format!("fetching pull request {}#{n}", repo.0))?;
+            let facts = result.with_context(|| format!("fetching pull request {}#{n}", repo.0))?;
             out.push(((repo.clone(), *n), facts));
         }
     }
@@ -557,10 +552,11 @@ fn fetch_pulls(
 
 /// The reset time of a rate limit anywhere in the error chain.
 fn rate_limit(e: &anyhow::Error) -> Option<Option<Timestamp>> {
-    e.chain().find_map(|c| match c.downcast_ref::<ForgeError>() {
-        Some(ForgeError::RateLimited { reset_at }) => Some(*reset_at),
-        _ => None,
-    })
+    e.chain()
+        .find_map(|c| match c.downcast_ref::<ForgeError>() {
+            Some(ForgeError::RateLimited { reset_at }) => Some(*reset_at),
+            _ => None,
+        })
 }
 
 fn after(now: Timestamp, wait: Duration) -> Result<Timestamp> {
@@ -783,7 +779,10 @@ mod tests {
         env.sync(false).unwrap();
         assert_eq!(env.proposals(), ["1 mention decided", "1 mention pending"]);
         assert_eq!(
-            rows(&env.store, "SELECT done || ' ' || attention FROM thread_view"),
+            rows(
+                &env.store,
+                "SELECT done || ' ' || attention FROM thread_view"
+            ),
             ["0 1"]
         );
         assert_eq!(env.notices().len(), 1, "the new version notifies");
@@ -885,7 +884,10 @@ mod tests {
         env.modified(vec![mention("1", 9)]);
         let (out, err) = env.sync(false).unwrap();
         assert_eq!(out, "");
-        assert!(err.contains("rate limited until 2030-01-01T00:00:00Z"), "{err}");
+        assert!(
+            err.contains("rate limited until 2030-01-01T00:00:00Z"),
+            "{err}"
+        );
         let state = env.store.poll_state(&gh()).unwrap().unwrap();
         assert_eq!(state.next_poll_at, Some(reset));
         assert_eq!(state.cursor, PollCursor::default(), "cursor stays");
@@ -1007,10 +1009,8 @@ mod tests {
         env.sync(false).unwrap();
         assert_eq!(
             env.notices(),
-            [
-                "ci CI workflow run failed for main branch \
-                 https://github.com/example/repo/actions/runs/5"
-            ]
+            ["ci CI workflow run failed for main branch \
+                 https://github.com/example/repo/actions/runs/5"]
         );
         assert_eq!(env.proposals(), ["1 ci pending", "2 mine pending"]);
         let cached = env

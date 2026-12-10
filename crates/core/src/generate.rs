@@ -138,15 +138,8 @@ mod tests {
             .insert(repo("alice/dotfiles"), Permission::Admin);
 
         let now: Timestamp = "2026-12-10T09:00:00Z".parse().unwrap();
-        let counts = generate(
-            &path,
-            &store,
-            &forge,
-            &[gh],
-            &[repo("alice/dotfiles")],
-            now,
-        )
-        .unwrap();
+        let counts =
+            generate(&path, &store, &forge, &[gh], &[repo("alice/dotfiles")], now).unwrap();
         assert_eq!(
             counts,
             Counts {
