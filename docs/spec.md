@@ -118,7 +118,8 @@ auto = true       # optional; default false (§4.5)
 
 Validation at load: at least one rule; names non-empty and unique (batches and the audit log key on them); `when`
 compiles; `tier` and `action` are known names. Unknown keys and patterns other than `owner/repo` or `owner/*` load
-with a warning on stderr, as gh-tamis loads them silently; such a pattern matches the repository name literally.
+with a warning on stderr, as gh-tamis loads them silently; such a pattern is compared as gh-tamis does and may match
+no repository.
 
 ### 2.5 Generated ownership
 
@@ -228,8 +229,9 @@ New variables may be added later; existing ones keep their meaning.
 
 Rules compile once per process with the CEL standard library and regex `matches()`. pult builds `cel` without its
 `chrono` feature ([ADR 0006](adr/0006-time-with-jiff.md)), so `timestamp()` and `duration()` are unavailable;
-no gh-tamis rule uses them. A compile error is a config error at load. A rule that fails at evaluation or returns a
-non-bool is an error naming the rule and the thread; in `pult sync` it fails the run before any side effect (§6.4).
+no gh-tamis rule uses them. A compile error, or a rule calling either, is a config error at load. A rule that fails at
+evaluation or returns a non-bool is an error naming the rule and the thread; in `pult sync` it fails the run before
+any side effect (§6.4).
 
 ### 4.4 Tiers and actions
 
@@ -257,8 +259,8 @@ without it; the user turns it on once the rule's batches are confirmed without c
 
 ### 4.6 Rules fingerprint
 
-A hash over the ordered rules (name, `when`, tier, action) and `bot_suffixes`. Each proposal records the fingerprint
-it was made with (§5.6).
+A hash over the ordered rules (name, `when`, tier, action), `bot_suffixes`, `owned` and `not_owned`. Each proposal
+records the fingerprint it was made with (§5.6).
 
 ## 5 Proposals, decisions and the audit log
 
