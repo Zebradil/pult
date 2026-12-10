@@ -144,10 +144,12 @@ Queries:
 
 Commands:
 
-- `apply_batch(&BatchSnapshot, Origin) -> ApplyReport`: spec §8.4. The snapshot carries proposal ids and versions,
-  per-row actions and exclusions; nothing outside it is touched.
-- `act(&[ThreadKey], Action, Origin) -> ActReport`: inbox actions (spec §9.3), also used by sync for `auto` rules
-  (spec §6.5).
+- `apply_batch(&BatchSnapshot, Origin) -> ApplyReport`: spec §8.4. The snapshot carries proposal ids, per-row
+  actions and exclusions; nothing outside it is touched. Ids suffice: a newer thread version supersedes the pending
+  proposal in the same transaction that mirrors it.
+- `act(&[ThreadVersion], Action, Origin) -> ActReport`: inbox actions (spec §9.3), also used by sync for `auto`
+  rules (spec §6.5). Each thread carries the `updated_at` shown; a thread whose mirror holds another version is
+  skipped.
 
 Every command writes through `Forge`, then records the audit entry and the decision in one transaction per row. Rows
 are independent: one failure does not roll back the others.
