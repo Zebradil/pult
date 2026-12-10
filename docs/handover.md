@@ -5,12 +5,19 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-- M0 in progress: docs and the core skeleton on branch `wt/261210-001409-m0-docs`, worktree
-  `.worktrees/wt-261210-001409-m0-docs`. Not yet reviewed or squashed onto the integration branch.
-- Integration branch: `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`, still at
-  `main`'s tip. No draft PR yet.
-- Milestone worktrees live under `.worktrees/` in `~/code/github.com/zebradil/pult`, one per milestone branch.
-- Next: review M0, land it, then start wave 1 (M1, M2, M3 in parallel).
+Updated 2026-12-10 00:40 UTC.
+
+- Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0
+  (`feat(core): domain model and Forge trait (M0)`, `docs: spec, architecture, ADRs and roadmap (M0)`).
+- Wave 1 in flight, one Opus implementer each, background, nothing landed yet:
+  - M1 core: branch `wt/261210-003445-m1-core`, worktree `.worktrees/wt-261210-003445-m1-core`.
+  - M2 forge-github: branch `wt/261210-003446-m2-forge-github`, worktree `.worktrees/wt-261210-003446-m2-forge-github`.
+  - M3 rules: branch `wt/261210-003448-m3-rules`, worktree `.worktrees/wt-261210-003448-m3-rules`.
+  - A read-only review of the M0 docs against the KB requirements is running; its fixes land as `docs:` commits.
+- Shared implementer rules: `impl-common.md` in the session scratchpad (worktree only, own files, commit per step,
+  gate, 300-word report). If lost: they repeat "Cautions" below plus the gate.
+- Wake-ups: fallback cron `e1578369` at 05:47 UTC (session-only).
+- Next: gate and review each wave-1 milestone, land M1, M2, M3 in that order, then wave 2 (M4).
 
 ## How a milestone runs
 
@@ -82,7 +89,7 @@ Decisions made without you (each has an ADR; change any by editing the ADR and t
 - [ ] `deny.toml` will allow `CDLA-Permissive-2.0` for `webpki-roots`, as sklad does
   ([ADR 0007](adr/0007-tls-roots-and-cdla-licence.md)).
 - [ ] Blocking I/O, no async runtime ([ADR 0008](adr/0008-blocking-io.md)).
-- [ ] Ownership: generated `owners.toml`, overrides in `triage.toml`, and an `admin` permission fallback when
+- [ ] Ownership: generated `owners.toml`, overrides in `triage.toml`, and, in the generator only, an `admin` permission fallback when
   CODEOWNERS names no team ([ADR 0009](adr/0009-ownership-generated-file-and-overrides.md)).
 - [ ] `triage.toml` takes a gh-tamis config unchanged ([ADR 0010](adr/0010-gh-tamis-compatible-triage-config.md)).
 
@@ -101,7 +108,7 @@ Spec ambiguities resolved:
 Needs the real inbox or your machine:
 
 - [ ] Parity run: pult and gh-tamis on the same inbox on the work MacBook; differences in `owned` point at the
-  ADR 0009 fallback.
+  ADR 0009 generator fallback if `owners.toml` is present.
 - [ ] Confirm the CheckSuite notification title format used for the failed-run lookup (spec §6.6).
 - [ ] Whether a done thread returns to the GitHub inbox on new activity (spec §5.4).
 - [ ] Whether fine-grained or App tokens can read notifications (spec §2.2).
