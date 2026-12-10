@@ -5,19 +5,24 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-10 00:40 UTC.
+Updated 2026-12-10 02:05 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0
-  (`feat(core): domain model and Forge trait (M0)`, `docs: spec, architecture, ADRs and roadmap (M0)`).
-- Wave 1 in flight, one Opus implementer each, background, nothing landed yet:
+  (`feat(core): domain model and Forge trait (M0)` and its docs), M3 (`feat(core): CEL triage rules, ownership and
+  gh-tamis parity (M3)`).
+- Wave 1 in flight, one Opus implementer each, background; M1 and M2 are in their review fix rounds:
   - M1 core: branch `wt/261210-003445-m1-core`, worktree `.worktrees/wt-261210-003445-m1-core`.
   - M2 forge-github: branch `wt/261210-003446-m2-forge-github`, worktree `.worktrees/wt-261210-003446-m2-forge-github`.
-  - M3 rules: branch `wt/261210-003448-m3-rules`, worktree `.worktrees/wt-261210-003448-m3-rules`.
-  - A read-only review of the M0 docs against the KB requirements is running; its fixes land as `docs:` commits.
 - Shared implementer rules: `impl-common.md` in the session scratchpad (worktree only, own files, commit per step,
   gate, 300-word report). If lost: they repeat "Cautions" below plus the gate.
 - Wake-ups: fallback cron `e1578369` at 05:47 UTC (session-only).
-- Next: gate and review each wave-1 milestone, land M1, M2, M3 in that order, then wave 2 (M4).
+- Next: land M1 and M2 after their fix rounds (rebase onto the tip; `lib.rs`, `Cargo.toml`, `Cargo.lock` conflict
+  as expected), then wave 2 (M4).
+- M4 notes: `Triage::fingerprint` covers triage.toml only; combine it with an `owners.toml` hash for §5.6. M3 rule
+  errors name the rule only; sync adds the thread id (§4.3). Writing `owners.toml` atomically is M4's. M1's
+  `api.rs` has its own repo-pattern matcher: switch it to `owners::matches`. Secret caching once per process
+  belongs in M4's `ForgeProvider`.
+- Disk: `/tmp` is a 3.9 GB root filesystem; probes and scratch builds go under `~/.cache/pult-probes/`.
 
 ## How a milestone runs
 
