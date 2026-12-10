@@ -6,6 +6,7 @@ pub mod api;
 pub mod config;
 pub mod domain;
 pub mod forge;
+pub mod generate;
 pub mod owners;
 pub mod rules;
 pub mod secret;
