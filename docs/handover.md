@@ -5,23 +5,23 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-10 01:28 UTC.
+Updated 2026-12-10 05:40 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
-  M2, M3 (wave 1 complete), each reviewed and fixed; gate green with 78 tests.
-- Wave 2 in flight: M4 `pult sync`, Opus implementer, branch `wt/261210-012330-m4-sync`, worktree
-  `.worktrees/wt-261210-012330-m4-sync`. Implementer finished (4 commits, gate passed in its worktree); review waits
-  for the usage reset. Open: docs for the login migration (`0002-poll-login.sql`) and the sync log format;
-  `notify_command` has no timeout.
+  M2, M3 (wave 1), each reviewed and fixed; gate green with 78 tests.
+- M4 `pult sync`: branch `wt/261210-012330-m4-sync`, worktree `.worktrees/wt-261210-012330-m4-sync`. Implementer
+  done (4 commits), gate green; Opus review running. Open: docs for the login migration (`0002-poll-login.sql`)
+  and the sync log format; `notify_command` has no timeout.
+- Wave 3 started on M4's tip (before M4 lands, to save time); each gets rebased onto the integration branch once
+  M4 lands, applying only its own diff:
+  - M5 `pult triage`: branch `wt/261210-053426-m5-triage`, worktree `.worktrees/wt-261210-053426-m5-triage`.
+  - M6 `pult inbox`: branch `wt/261210-053427-m6-inbox`, worktree `.worktrees/wt-261210-053427-m6-inbox`.
+  - M8 adoption: branch `wt/261210-053428-m8-adoption`, worktree `.worktrees/wt-261210-053428-m8-adoption`.
 - Shared implementer rules: `impl-common.md` in the session scratchpad (worktree only, own files, commit per step,
-  gate, disk, 300-word report). If lost: they repeat "Cautions" below plus the gate.
-- Paused at 80 % usage (01:27 UTC): nothing new starts until the reset. Wake-up cron `cf5c2ca7` at 05:34 UTC
-  (session-only; the fallback cron was replaced by it). M4 runs on meanwhile.
-- Five-hour window at 80 % on 01:27 UTC, resets 05:30 UTC.
-- Next: gate and review M4, land it, then wave 3 (M5, M6, M8 in parallel).
-- M4 notes: `Triage::fingerprint` covers triage.toml only; M4 combines it with an `owners.toml` hash for §5.6. M3
-  rule errors name the rule only; sync adds the thread id (§4.3). M1's `api.rs` repo-pattern matcher should use
-  `owners::matches`. Secret caching once per process belongs in M4's `ForgeProvider`.
+  gate, disk, wave 3 notes, 300-word report). If lost: they repeat "Cautions" below plus the gate.
+- Wake-ups: fallback cron `950c2765` at 11:07 UTC (session-only); usage watcher (background shell) exits at 80 %.
+  Window reset at 05:30 UTC.
+- Next: M4 fix round and landing; then gate, review and land M5, M6, M8; then M7 (TUI).
 - Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes and scratch builds go under
   `~/.cache/pult-probes/`, and gates run one at a time.
 
