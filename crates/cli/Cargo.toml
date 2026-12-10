@@ -20,7 +20,9 @@ jiff = { workspace = true }
 pult-core = { path = "../core" }
 pult-forge-github = { path = "../forge-github" }
 unicode-width = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 httpmock = { workspace = true }
+pult-core = { path = "../core", features = ["testing"] }
 tempfile = { workspace = true }

@@ -1154,6 +1154,7 @@ dependencies = [
  "jiff",
  "pult-core",
  "pult-forge-github",
+ "serde_json",
  "tempfile",
  "unicode-width",
 ]
