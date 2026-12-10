@@ -1,1 +1,6 @@
 //! Forge-neutral core of pult: store, rules, proposals and the command/query API.
+//!
+//! Module layout and ownership: docs/architecture.md. Behaviour: docs/spec.md.
+
+pub mod domain;
+pub mod forge;
