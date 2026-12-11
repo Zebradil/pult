@@ -179,7 +179,7 @@ fn json_applies_the_filters() {
     );
 
     let out = pult(&dir, &["triage", "--json", "--connection", "gitlab"]);
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown connection \"gitlab\""));
 }
 
