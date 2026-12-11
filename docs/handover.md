@@ -5,7 +5,7 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-11 19:45 UTC.
+Updated 2026-12-11 21:50 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0–M6 and
   M8 (M6 `1a35205`, M5 `f252809`, M8 `9246a4b` with spec amendment `c3be98f`), each reviewed, fixed and gated. Each
@@ -23,10 +23,12 @@ Updated 2026-12-11 19:45 UTC.
   the session; the 2026-12-07 test of it fired on time.
 - Memory: the VM has 7.8 GB; four parallel cargo builds ran it out. Run gates one at a time; implementers and
   reviewers build with `-j 2`.
-- Paused 2026-12-11 19:45 UTC at 73 % five-hour usage: M7 is the largest milestone left and would cross 80 %.
-  Wake-up: `send_later` trigger `trig_01Bb8ViBBY6nojt6pxtsJsVK` at 21:45 UTC (reset 21:40). Seven-day usage 59 %,
+- Paused 19:45–21:45 UTC at 73 % five-hour usage; the `send_later` wake-up fired on time. Seven-day usage 62 %,
   resets 2026-12-13 23:00 UTC.
-- Next: M7 (TUI, §11), cut from the integration tip.
+- M7 (TUI, §11) in progress since 21:46 UTC: branch `wt/261211-214536-m7-tui`, worktree
+  `.worktrees/wt-261211-214536-m7-tui`, cut from `4c5f7a9`. Fallback wake-up: `send_later` trigger
+  `trig_01BarxcgsnjViPR4ws1EcDRL` at 2026-12-12 02:45 UTC.
+- Next: gate, review, fix round, land M7; then the PR is ready for the owner's review.
 - Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes go under `~/.cache/pult-probes/`.
 
 ## How a milestone runs
