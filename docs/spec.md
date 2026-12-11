@@ -592,7 +592,9 @@ nothing. Flags: `--json`, `--changelog`.
 ### 12.1 Repositories
 
 The scanned repositories are those matching the connection's `scope`, minus archived ones, minus a library's
-`exclude`, plus its `include`. The tracked repositories are the libraries and every consumer found.
+`exclude`, plus its `include`. An `owner/*` scope entry covers every repository of that owner the identity can read,
+organisations included; an `owner/repo` entry is looked up on its own and also dropped when archived. The tracked
+repositories are the libraries and every consumer found.
 
 ### 12.2 Consumers and versions
 
@@ -605,7 +607,8 @@ library `<owner>/<lib>`:
 
 Owner and name match case-insensitively (both `zebradil/` and `Zebradil/` occur). A repository with a match is a
 consumer; its version is the tag from the trailing comment. Different tags in one consumer are all reported. When
-the SHA is not the commit the tag points to, the version is flagged as mismatched.
+the SHA is not the commit the tag points to, the version is flagged as mismatched. Lines whose first non-blank
+character is `#` are YAML comments and never match.
 
 ### 12.3 Latest release and status
 
@@ -614,14 +617,15 @@ tag equals that tag, behind otherwise. A library without releases shows no statu
 
 ### 12.4 Renovate PRs
 
-Open PRs in a consumer whose head branch starts with `renovate/<lib>` (case-insensitive). Matching is by branch only,
-since hosted and self-hosted Renovate open PRs under different accounts.
+Open PRs in a consumer whose head branch is `renovate/<lib>` or starts with `renovate/<lib>-` or
+`renovate/<lib>/` (case-insensitive), so `renovate/lib` does not catch `renovate/library`. Matching is by branch
+only, since hosted and self-hosted Renovate open PRs under different accounts.
 
 ### 12.5 Release PRs
 
-For every tracked repository, open PRs whose head branch starts with `release-please--branches--`. The PR body is
-the changelog. The branch convention is GitHub- and release-please-specific; a forge-neutral definition waits for the
-Forgejo adapter.
+For every tracked repository, open PRs whose head branch starts with `release-please--branches--` and lives in
+that repository (PRs from forks are ignored). The PR body is the changelog. The branch convention is GitHub- and
+release-please-specific; a forge-neutral definition waits for the Forgejo adapter.
 
 ### 12.6 Output
 
@@ -629,4 +633,9 @@ A table with one row per consumer and one column per library: `v0.11.1 → v0.12
 current, `-` when not a consumer, `!` after a mismatched tag; then a column with linked Renovate PR numbers and one
 with the linked release PR. A second table lists the libraries' own release PRs. `--changelog` prints each release
 PR's body under its row. `--json` prints an object with `libraries` (repo, latest tag, release PR with body) and
-`consumers` (repo, per-library tags and mismatch flags, Renovate PRs, release PR with body).
+`consumers` (repo, per-library tags and mismatch flags, Renovate PRs, release PR with body), and `errors`.
+
+A repository whose scan fails (an unreadable workflow file, a server error) becomes an error row with the
+repository and the message instead of failing the whole report; rejected credentials and an exhausted rate
+limit still fail it. Forge text (repository names, tags, titles, changelogs) is printed without control
+characters; changelogs keep their line breaks.
