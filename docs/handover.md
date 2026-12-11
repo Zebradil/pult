@@ -5,36 +5,30 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-11 17:30 UTC.
+Updated 2026-12-11 18:30 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
-  M2, M3, M4 (`feat: pult sync, notify sink, owners generate and CLI layout (M4)`), each reviewed, fixed and
-  verified.
+  M2, M3, M4 (`feat: pult sync, notify sink, owners generate and CLI layout (M4)`), M6 (`1a35205`, `feat(cli): pult
+  inbox (M6)`), each reviewed, fixed and gated.
 - M4 follow-ups (low, from the verification pass): drop bidi format characters (U+202A–U+202E, U+2066–U+2069) in
   `term::clean` and sync's `line()`; stop notifying for the rest of a run after the first notifier timeout;
   `owners.toml` has no fsync before the rename; a failed notifier's stderr is not shown.
-- Wave 3 was built on an early M4 commit. To rebase a branch, apply only its own diff: base = `git merge-base
-  <branch> 3f7e984` (M4's final tip), never `3f7e984` itself, which would revert M4's fixes.
-  - M6 `pult inbox`: already rebased; branch `wt/261210-053427-m6-inbox` at `47b18b6`, worktree
-    `.worktrees/wt-261210-053427-m6-inbox`. Part 2 of its fixes pending: `term::clean` for outcome lines and error
-    text; unknown `--connection` exits 2 now (update its test). Its pty test needs `script` (util-linux) in the
-    flake's test check, else it skips.
-  - M5 `pult triage`: branch `wt/261210-053426-m5-triage` (`8de4d15`), reviewed and fixed, not rebased or gated.
-  - M8 adoption: branch `wt/261210-053428-m8-adoption` (`a8ede31`, pushed as a backup), reviewed; fix list:
-    1. Medium: forge/workflow text reaches the terminal raw (cmd/adoption.rs ~171 PR title, ~126 `--changelog` body, ~81 tag; tag regex `\S+` accepts ESC). Use `term::clean` for title, tag, repo; for bodies keep `\n` but drop other control chars. Also `release_prs` (core adoption.rs ~342) must require the PR head repository to be the base repository (no fork PRs).
-    2. Medium: URLs built without encoding (forge-github adoption.rs ~82, ~100): percent-encode each path segment and the tag (`my ci.yml`, `<v1>`, `v1#x`). A repository that fails mid-scan becomes an error row instead of failing the whole report. Tests.
-    3. Medium: `owner/*` scope only sees `/user/repos`; list `/users/{owner}/repos` for each `owner/*` pattern (covers orgs) and check `archived` for exact `owner/repo` entries too (§12.1). Tests.
-    4. Low: skip workflow lines whose first non-space char is `#`; amend spec §12.2 in a separate `docs:` commit.
-    5. Low: lowercase repository names in the cache key and consumer map key (core adoption.rs ~172, ~263).
-    6. Low: `renovate/<lib>` must be followed by end, `-` or `/`; amend §12.4 in the same docs commit.
-    7. Tests: URL encoding, annotated tag following limit, failing repository mid-scan.
-  - All three edit the stub list in `crates/cli/tests/smoke.rs` and add `serde_json` to `crates/cli/Cargo.toml`.
+- Rebasing a wave-3 branch: apply only its own diff, base = `git merge-base <branch> 3f7e984` (M4's final tip), never
+  `3f7e984` itself, which would revert M4's fixes.
+  - M5 `pult triage`: branch `wt/261210-053426-m5-triage` (`8de4d15` before rebase), reviewed and fixed; being
+    rebased onto `1a35205`, then gated and landed.
+  - M8 adoption: rebased onto `efa6460` and all seven review findings fixed: tip `96e9c01`, local branch
+    `wt/261210-053428-m8-adoption`, backup pushed as `wt/261211-180000-m8-adoption-rebased` (the old remote branch
+    `wt/261210-053428-m8-adoption` at `a8ede31` is stale; not force-pushed). Needs one more rebase onto the tip after
+    M5 lands (conflicts expected only in `smoke.rs`, `crates/cli/Cargo.toml`, `Cargo.lock`), then gate and land.
+    Unverified: `/users/{org}/repos` returns an organisation's public repositories (it backs the `owner/*` scope).
 - Resumed 2026-12-11 17:20 UTC after the session-only wake-up cron `fc901dbe` never fired. Usage is read from
   `~/.cache/pult-probes/usage.sh` (OAuth usage endpoint). Wake-ups past a pause use `send_later`, which survives
   the session; the 2026-12-07 test of it fired on time. M5, M6 and M8 branches are pushed as backups.
 - Memory: the VM has 7.8 GB; four parallel cargo builds ran it out. Run gates one at a time; reviewers build with
   `-j 2`.
-- Next: M6 part 2, M8 fix round, rebase M5 and M8, gate and land M5, M6, M8 one at a time; M4 follow-ups; M7.
+- Next: gate and land M5; rebase, gate and land M8; M4 follow-ups; M7. Fallback wake-up: `send_later` trigger
+  `trig_01Bb8ViBBY6nojt6pxtsJsVK` at 21:45 UTC.
 - Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes go under `~/.cache/pult-probes/`.
 
 ## How a milestone runs
