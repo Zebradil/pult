@@ -16,6 +16,7 @@ fn mock_github(server: &MockServer) {
             then.status(200).body(body);
         });
     };
+    json("/users/example/repos", "[]".into());
     json(
         "/user/repos",
         r#"[{"full_name": "example/lib", "archived": false},
@@ -58,19 +59,25 @@ fn mock_github(server: &MockServer) {
             format!(r#"{{"object": {{"sha": "{sha}", "type": "commit"}}}}"#),
         );
     }
-    let pr = |number: u64, branch: &str, body: &str| {
+    let pr = |repo: &str, number: u64, branch: &str, body: &str| {
         format!(
             r#"{{"number": {number}, "title": "PR {number}", "body": "{body}",
                 "html_url": "https://github.com/example/x/pull/{number}",
-                "user": {{"login": "bot[bot]"}}, "head": {{"ref": "{branch}"}}}}"#
+                "user": {{"login": "bot[bot]"}},
+                "head": {{"ref": "{branch}", "repo": {{"full_name": "{repo}"}}}}}}"#
         )
     };
     json(
         "/repos/example/app/pulls",
         format!(
             "[{}, {}]",
-            pr(5, "renovate/lib", ""),
-            pr(7, "release-please--branches--main", "* app fix")
+            pr("example/app", 5, "renovate/lib", ""),
+            pr(
+                "example/app",
+                7,
+                "release-please--branches--main",
+                "* app fix"
+            )
         ),
     );
     json("/repos/Example/web/pulls", "[]".into());
@@ -78,7 +85,12 @@ fn mock_github(server: &MockServer) {
         "/repos/example/lib/pulls",
         format!(
             "[{}]",
-            pr(9, "release-please--branches--main", "* lib feature")
+            pr(
+                "example/lib",
+                9,
+                "release-please--branches--main",
+                "* lib feature"
+            )
         ),
     );
 }

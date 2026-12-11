@@ -23,7 +23,8 @@ pub enum Call {
     FailedWorkflowRun(ThreadId),
     Codeowners(RepoName),
     Permission(RepoName),
-    Repositories,
+    Repositories(String),
+    Repository(RepoName),
     WorkflowFiles(RepoName),
     LatestRelease(RepoName),
     TagCommit(RepoName, String),
@@ -47,7 +48,7 @@ pub struct FakeForge {
     pub codeowners: HashMap<RepoName, String>,
     /// `permission`, by repository.
     pub permissions: HashMap<RepoName, Permission>,
-    /// `repositories`.
+    /// `repositories` (filtered by owner) and `repository`.
     pub repositories: Vec<Repository>,
     /// `workflow_files`, by repository.
     pub workflows: HashMap<RepoName, Vec<String>>,
@@ -147,9 +148,20 @@ impl Forge for FakeForge {
         Ok(self.permissions.get(repo).copied())
     }
 
-    fn repositories(&self) -> Result<Vec<Repository>> {
-        self.record(Call::Repositories)?;
-        Ok(self.repositories.clone())
+    fn repositories(&self, owner: &str) -> Result<Vec<Repository>> {
+        self.record(Call::Repositories(owner.to_owned()))?;
+        let pattern = format!("{owner}/*");
+        Ok(self
+            .repositories
+            .iter()
+            .filter(|r| crate::owners::matches(&pattern, &r.name.0))
+            .cloned()
+            .collect())
+    }
+
+    fn repository(&self, repo: &RepoName) -> Result<Option<Repository>> {
+        self.record(Call::Repository(repo.clone()))?;
+        Ok(self.repositories.iter().find(|r| r.name == *repo).cloned())
     }
 
     fn workflow_files(&self, repo: &RepoName) -> Result<Vec<String>> {

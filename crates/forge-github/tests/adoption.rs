@@ -16,7 +16,7 @@ fn repo(name: &str) -> RepoName {
 }
 
 #[test]
-fn repositories_follow_pages() {
+fn repositories_of_an_owner_merge_affiliated_and_public() {
     let server = MockServer::start();
     let next = format!(
         r#"<{}/user/repos?per_page=100&page=2>; rel="next""#,
@@ -27,9 +27,10 @@ fn repositories_follow_pages() {
             .path("/user/repos")
             .query_param_missing("page")
             .header("Authorization", "Bearer test-token");
-        then.status(200)
-            .header("Link", next)
-            .body(r#"[{"full_name": "example/app", "archived": false}]"#);
+        then.status(200).header("Link", next).body(
+            r#"[{"full_name": "octo-org/private", "archived": false},
+                {"full_name": "alice/own", "archived": false}]"#,
+        );
     });
     server.mock(|when, then| {
         when.method(GET)
@@ -38,19 +39,45 @@ fn repositories_follow_pages() {
         then.status(200)
             .body(r#"[{"full_name": "octo-org/old", "archived": true}]"#);
     });
+    server.mock(|when, then| {
+        when.method(GET).path("/users/Octo-Org/repos");
+        then.status(200).body(
+            r#"[{"full_name": "Octo-Org/Private", "archived": false},
+                {"full_name": "octo-org/public", "archived": false}]"#,
+        );
+    });
+    let r = |name: &str, archived| Repository {
+        name: repo(name),
+        archived,
+    };
     assert_eq!(
-        github(&server).repositories().unwrap(),
+        github(&server).repositories("Octo-Org").unwrap(),
         [
-            Repository {
-                name: repo("example/app"),
-                archived: false
-            },
-            Repository {
-                name: repo("octo-org/old"),
-                archived: true
-            },
-        ]
+            r("octo-org/private", false),
+            r("octo-org/old", true),
+            r("octo-org/public", false),
+        ],
+        "other owners dropped, the public listing adds what affiliation misses"
     );
+}
+
+#[test]
+fn repository_lookup_reads_archived() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/repos/example/gone");
+        then.status(200)
+            .body(r#"{"full_name": "example/gone", "archived": true}"#);
+    });
+    let gh = github(&server);
+    assert_eq!(
+        gh.repository(&repo("example/gone")).unwrap(),
+        Some(Repository {
+            name: repo("example/gone"),
+            archived: true
+        })
+    );
+    assert_eq!(gh.repository(&repo("example/none")).unwrap(), None);
 }
 
 #[test]
@@ -143,11 +170,12 @@ fn open_pulls_map_branch_author_and_body() {
                 {"number": 7, "title": "chore(main): release 1.1.0",
                  "html_url": "https://github.com/example/app/pull/7",
                  "body": "## 1.1.0\n* feature", "user": {"login": "release-bot[bot]", "type": "Bot"},
-                 "head": {"ref": "release-please--branches--main"}},
+                 "head": {"ref": "release-please--branches--main",
+                          "repo": {"full_name": "example/app"}}},
                 {"number": 8, "title": "Update example/lib to v2",
                  "html_url": "https://github.com/example/app/pull/8",
                  "body": null, "user": {"login": "renovate[bot]", "type": "Bot"},
-                 "head": {"ref": "renovate/lib"}}
+                 "head": {"ref": "renovate/lib", "repo": null}}
             ]"###,
         );
     });
@@ -159,12 +187,85 @@ fn open_pulls_map_branch_author_and_body() {
             title: "chore(main): release 1.1.0".into(),
             url: "https://github.com/example/app/pull/7".into(),
             branch: "release-please--branches--main".into(),
+            head_repo: Some(repo("example/app")),
             author: "release-bot[bot]".into(),
             body: "## 1.1.0\n* feature".into(),
         }
     );
     assert_eq!(
-        (pulls[1].branch.as_str(), pulls[1].body.as_str()),
-        ("renovate/lib", "")
+        (
+            pulls[1].branch.as_str(),
+            pulls[1].body.as_str(),
+            &pulls[1].head_repo
+        ),
+        ("renovate/lib", "", &None)
     );
+}
+
+#[test]
+fn paths_and_tags_are_percent_encoded() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/example/app/contents/.github/workflows");
+        then.status(200).body(
+            r#"[{"name": "my ci.yml", "path": ".github/workflows/my ci.yml", "type": "file"}]"#,
+        );
+    });
+    let file = server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/example/app/contents/.github/workflows/my%20ci.yml");
+        then.status(200).body("ci text");
+    });
+    let mut tags = Vec::new();
+    for (tag, encoded) in [
+        ("<v1>", "%3Cv1%3E"),
+        ("v1#x", "v1%23x"),
+        ("release/v1?", "release/v1%3F"),
+    ] {
+        tags.push(server.mock(|when, then| {
+            when.method(GET)
+                .path(format!("/repos/example/lib/git/ref/tags/{encoded}"));
+            then.status(200).body(format!(
+                r#"{{"object": {{"sha": "{SHA}", "type": "commit"}}}}"#
+            ));
+        }));
+        let gh = github(&server);
+        assert_eq!(
+            gh.tag_commit(&repo("example/lib"), tag).unwrap().as_deref(),
+            Some(SHA),
+            "{tag}"
+        );
+    }
+    assert_eq!(
+        github(&server)
+            .workflow_files(&repo("example/app"))
+            .unwrap(),
+        ["ci text"]
+    );
+    file.assert();
+    for tag in tags {
+        tag.assert();
+    }
+}
+
+#[test]
+fn tag_commit_stops_after_five_tag_objects() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/example/lib/git/ref/tags/loop");
+        then.status(200)
+            .body(r#"{"object": {"sha": "aaaa", "type": "tag"}}"#);
+    });
+    let tag = server.mock(|when, then| {
+        when.method(GET).path("/repos/example/lib/git/tags/aaaa");
+        then.status(200)
+            .body(r#"{"object": {"sha": "aaaa", "type": "tag"}}"#);
+    });
+    let e = github(&server)
+        .tag_commit(&repo("example/lib"), "loop")
+        .unwrap_err();
+    assert!(e.to_string().contains("nests too deep"), "{e}");
+    tag.assert_calls(4);
 }

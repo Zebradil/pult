@@ -1,7 +1,9 @@
 //! `pult adoption` (docs/spec.md §12): `adoption.toml` (§2.6), the workflow scan and the report.
 //! Read-only: forge calls go through `Forge`, nothing is stored.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -11,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::ForgeProvider;
 use crate::config::Config;
 use crate::domain::{ConnectionId, RepoName};
-use crate::forge::{self, Forge, OpenPull};
+use crate::forge::{self, Forge, ForgeError, OpenPull};
 use crate::owners;
 
 #[derive(Deserialize)]
@@ -72,6 +74,19 @@ pub struct Report {
     pub libraries: Vec<LibraryStatus>,
     /// Repositories using at least one library, sorted by connection and repository.
     pub consumers: Vec<Consumer>,
+    /// Repositories whose scan failed, sorted like `consumers`.
+    pub errors: Vec<ScanError>,
+}
+
+/// A repository whose scan failed; the rest of the report stands (§12.6).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ScanError {
+    /// Connection the repository is read through.
+    pub connection: ConnectionId,
+    /// `owner/name`.
+    pub repo: RepoName,
+    /// What failed.
+    pub error: String,
 }
 
 /// A library's latest release and its own pending release PRs.
@@ -152,12 +167,14 @@ fn pattern(library: &RepoName) -> Regex {
     Regex::new(&re).expect("escaped library name makes a valid pattern")
 }
 
-/// Every distinct pin of `library` in the workflow `texts`, sorted.
+/// Every distinct pin of `library` in the workflow `texts`, sorted. Comment lines are skipped.
 pub fn pins(library: &RepoName, texts: &[String]) -> Vec<Pin> {
     let re = pattern(library);
     let mut pins: Vec<Pin> = texts
         .iter()
-        .flat_map(|t| re.captures_iter(t))
+        .flat_map(|t| t.lines())
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(|l| re.captures_iter(l))
         .map(|c| Pin {
             tag: c[3].to_owned(),
             sha: c[2].to_ascii_lowercase(),
@@ -168,36 +185,45 @@ pub fn pins(library: &RepoName, texts: &[String]) -> Vec<Pin> {
     pins
 }
 
-/// Results of forge calls per connection and repository, so each runs once per report.
-type Cache<T> = HashMap<(ConnectionId, RepoName), T>;
+/// Connection and lowercased repository name: forges treat names case-insensitively.
+type Key = (ConnectionId, String);
 
-fn cached<'a, T>(
-    cache: &'a mut Cache<T>,
-    conn: &ConnectionId,
-    repo: &RepoName,
-    what: &str,
-    fetch: impl FnOnce() -> forge::Result<T>,
-) -> Result<&'a T> {
-    let key = (conn.clone(), repo.clone());
-    if !cache.contains_key(&key) {
-        let value = fetch().with_context(|| format!("reading {what} of {}", repo.0))?;
-        cache.insert(key.clone(), value);
-    }
-    Ok(&cache[&key])
+fn key(conn: &ConnectionId, repo: &RepoName) -> Key {
+    (conn.clone(), repo.0.to_ascii_lowercase())
+}
+
+/// Results of forge calls, so each runs once per report.
+#[derive(Default)]
+struct Cache {
+    workflows: HashMap<Key, Vec<String>>,
+    pulls: HashMap<Key, Vec<OpenPull>>,
+    /// Commit of each library tag.
+    tags: HashMap<(Key, String), Option<String>>,
+}
+
+fn cached<K: Eq + Hash, V>(
+    map: &mut HashMap<K, V>,
+    key: K,
+    fetch: impl FnOnce() -> forge::Result<V>,
+) -> forge::Result<&mut V> {
+    Ok(match map.entry(key) {
+        Entry::Occupied(e) => e.into_mut(),
+        Entry::Vacant(e) => e.insert(fetch()?),
+    })
 }
 
 /// Build the report: for each library its latest release, every consumer among the scanned
 /// repositories (§12.1, §12.2) with versions, mismatches and Renovate PRs, and the release PRs
-/// of every tracked repository.
+/// of every tracked repository. A repository whose scan fails becomes an error row (§12.6).
 pub fn report(
     config: &Config,
     libraries: &[Library],
     forges: &dyn ForgeProvider,
 ) -> Result<Report> {
     let mut scopes: HashMap<ConnectionId, Vec<RepoName>> = HashMap::new();
-    let mut workflows: Cache<Vec<String>> = HashMap::new();
-    let mut pulls: Cache<Vec<OpenPull>> = HashMap::new();
-    let mut consumers: BTreeMap<(ConnectionId, RepoName), Consumer> = BTreeMap::new();
+    let mut cache = Cache::default();
+    let mut consumers: BTreeMap<Key, Consumer> = BTreeMap::new();
+    let mut errors: BTreeMap<Key, ScanError> = BTreeMap::new();
     let mut statuses = Vec::new();
     for lib in libraries {
         let conn = connection(config, lib)?;
@@ -218,78 +244,120 @@ pub fn report(
             .collect();
         sort_dedup(&mut scanned);
 
-        let name = lib.repo.0.split_once('/').map_or("", |(_, n)| n);
-        let renovate = format!("renovate/{}", name.to_ascii_lowercase());
-        let mut tags: HashMap<String, Option<String>> = HashMap::new();
         for repo in scanned {
-            let texts = cached(&mut workflows, &conn, &repo, "workflows", || {
-                forge.workflow_files(&repo)
-            })?;
-            let found = pins(&lib.repo, texts);
-            if found.is_empty() {
+            let k = key(&conn, &repo);
+            if errors.contains_key(&k) {
                 continue;
             }
-            let mut versions = Vec::new();
-            for Pin { tag, sha } in found {
-                if !tags.contains_key(&tag) {
-                    let commit = forge.tag_commit(&lib.repo, &tag).with_context(|| {
-                        format!("reading the commit of {} tag {tag}", lib.repo.0)
-                    })?;
-                    tags.insert(tag.clone(), commit);
+            match scan(forge, &mut cache, &conn, lib, latest.as_deref(), &repo) {
+                Ok(None) => {}
+                Ok(Some((usage, release_prs))) => consumers
+                    .entry(k)
+                    .or_insert_with(|| Consumer {
+                        connection: conn.clone(),
+                        repo,
+                        libraries: Vec::new(),
+                        release_prs,
+                    })
+                    .libraries
+                    .push(usage),
+                // Every later repository would fail the same way.
+                Err(e @ (ForgeError::Unauthorized(_) | ForgeError::RateLimited { .. })) => {
+                    return Err(e).with_context(|| format!("scanning {}", repo.0));
                 }
-                let mismatch = tags[&tag]
-                    .as_deref()
-                    .is_none_or(|c| !c.eq_ignore_ascii_case(&sha));
-                let status = latest.as_ref().map(|l| match *l == tag {
-                    true => Status::Current,
-                    false => Status::Behind,
-                });
-                versions.push(Version {
-                    tag,
-                    sha,
-                    mismatch,
-                    status,
-                });
+                Err(e) => {
+                    let error = format!("{:#}", anyhow::Error::from(e));
+                    let connection = conn.clone();
+                    errors.insert(
+                        k,
+                        ScanError {
+                            connection,
+                            repo,
+                            error,
+                        },
+                    );
+                }
             }
-            let open = cached(&mut pulls, &conn, &repo, "open pull requests", || {
-                forge.open_pulls(&repo)
-            })?;
-            let renovate_prs = open
-                .iter()
-                .filter(|p| p.branch.to_ascii_lowercase().starts_with(&renovate))
-                .cloned()
-                .collect();
-            let consumer = consumers
-                .entry((conn.clone(), repo.clone()))
-                .or_insert_with(|| Consumer {
-                    connection: conn.clone(),
-                    repo: repo.clone(),
-                    libraries: Vec::new(),
-                    release_prs: release_prs(open),
-                });
-            consumer.libraries.push(Usage {
-                library: lib.repo.clone(),
-                versions,
-                renovate_prs,
-            });
         }
 
-        let open = cached(&mut pulls, &conn, &lib.repo, "open pull requests", || {
+        let open = cached(&mut cache.pulls, key(&conn, &lib.repo), || {
             forge.open_pulls(&lib.repo)
-        })?;
+        })
+        .with_context(|| format!("reading open pull requests of {}", lib.repo.0))?;
         statuses.push(LibraryStatus {
+            release_prs: release_prs(&lib.repo, open),
             connection: conn,
             repo: lib.repo.clone(),
             latest,
-            release_prs: release_prs(open),
         });
     }
-    let mut consumers: Vec<Consumer> = consumers.into_values().collect();
-    consumers.sort_by_key(|c| (c.connection.clone(), c.repo.0.to_ascii_lowercase()));
     Ok(Report {
         libraries: statuses,
-        consumers,
+        consumers: consumers.into_values().collect(),
+        errors: errors.into_values().collect(),
     })
+}
+
+/// How `repo` uses `lib`, with the repository's release PRs; `None` when it does not use it.
+fn scan(
+    forge: &dyn Forge,
+    cache: &mut Cache,
+    conn: &ConnectionId,
+    lib: &Library,
+    latest: Option<&str>,
+    repo: &RepoName,
+) -> forge::Result<Option<(Usage, Vec<OpenPull>)>> {
+    let texts = cached(&mut cache.workflows, key(conn, repo), || {
+        forge.workflow_files(repo)
+    })?;
+    let found = pins(&lib.repo, texts);
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let mut versions = Vec::new();
+    for Pin { tag, sha } in found {
+        let commit = cached(&mut cache.tags, (key(conn, &lib.repo), tag.clone()), || {
+            forge.tag_commit(&lib.repo, &tag)
+        })?;
+        let mismatch = commit
+            .as_deref()
+            .is_none_or(|c| !c.eq_ignore_ascii_case(&sha));
+        let status = latest.map(|l| match l == tag {
+            true => Status::Current,
+            false => Status::Behind,
+        });
+        versions.push(Version {
+            tag,
+            sha,
+            mismatch,
+            status,
+        });
+    }
+    let open = cached(&mut cache.pulls, key(conn, repo), || forge.open_pulls(repo))?;
+    let renovate_prs = open
+        .iter()
+        .filter(|p| renovate(&lib.repo, &p.branch))
+        .cloned()
+        .collect();
+    let usage = Usage {
+        library: lib.repo.clone(),
+        versions,
+        renovate_prs,
+    };
+    Ok(Some((usage, release_prs(repo, open))))
+}
+
+/// `branch` is `renovate/<name>` or continues it with `-` or `/`, case-insensitively (§12.4).
+fn renovate(library: &RepoName, branch: &str) -> bool {
+    let name = library.0.split_once('/').map_or("", |(_, n)| n);
+    let prefix = format!("renovate/{name}");
+    branch
+        .get(..prefix.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
+        && matches!(
+            branch[prefix.len()..].chars().next(),
+            None | Some('-' | '/')
+        )
 }
 
 /// The connection a library is read through: its own, or the only one in `pult.toml`.
@@ -308,26 +376,20 @@ fn connection(config: &Config, lib: &Library) -> Result<ConnectionId> {
     }
 }
 
-/// Repositories matching `scope`, archived ones dropped. `owner/repo` patterns missing from the
-/// listing are kept: the listing has only repositories the identity is affiliated with, not
-/// every public one it can read.
+/// Repositories matching `scope`, archived ones dropped.
 fn in_scope(forge: &dyn Forge, scope: &[String]) -> forge::Result<Vec<RepoName>> {
-    if scope.is_empty() {
-        return Ok(Vec::new());
+    let mut found = Vec::new();
+    for pattern in scope {
+        match pattern.strip_suffix("/*") {
+            Some(owner) => found.extend(forge.repositories(owner)?),
+            None => found.extend(forge.repository(&RepoName(pattern.clone()))?),
+        }
     }
-    let listed = forge.repositories()?;
-    let mut repos: Vec<RepoName> = listed
-        .iter()
-        .filter(|r| !r.archived && scope.iter().any(|p| owners::matches(p, &r.name.0)))
-        .map(|r| r.name.clone())
-        .collect();
-    repos.extend(
-        scope
-            .iter()
-            .filter(|p| !p.ends_with("/*") && !listed.iter().any(|r| owners::matches(p, &r.name.0)))
-            .map(|p| RepoName(p.clone())),
-    );
-    Ok(repos)
+    Ok(found
+        .into_iter()
+        .filter(|r| !r.archived)
+        .map(|r| r.name)
+        .collect())
 }
 
 /// Sorted case-insensitively, names that differ only in case kept once.
@@ -336,10 +398,15 @@ fn sort_dedup(repos: &mut Vec<RepoName>) {
     repos.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
 }
 
-/// Open PRs from release-please (§12.5).
-fn release_prs(open: &[OpenPull]) -> Vec<OpenPull> {
+/// Open PRs from release-please (§12.5) whose branch lives in `repo`: a fork's PR is not one.
+fn release_prs(repo: &RepoName, open: &[OpenPull]) -> Vec<OpenPull> {
     open.iter()
-        .filter(|p| p.branch.starts_with("release-please--branches--"))
+        .filter(|p| {
+            p.branch.starts_with("release-please--branches--")
+                && p.head_repo
+                    .as_ref()
+                    .is_some_and(|h| h.0.eq_ignore_ascii_case(&repo.0))
+        })
         .cloned()
         .collect()
 }
@@ -380,12 +447,13 @@ mod tests {
         }
     }
 
-    fn pull(number: u64, branch: &str) -> OpenPull {
+    fn pull(number: u64, branch: &str, head: &str) -> OpenPull {
         OpenPull {
             number,
             title: format!("PR {number}"),
             url: format!("https://example.test/pull/{number}"),
             branch: branch.to_owned(),
+            head_repo: Some(repo(head)),
             author: "alice".to_owned(),
             body: format!("body {number}"),
         }
@@ -443,7 +511,10 @@ mod tests {
              \x20     - uses: example/lib@{SHA_NEW}\n\
              \x20     - uses: example/lib@v0.12.0\n\
              \x20     - uses: example/library@{SHA_NEW} # v9\n\
-             \x20     - uses: other/lib@{SHA_NEW} # v8\n",
+             \x20     - uses: other/lib@{SHA_NEW} # v8\n\
+             \x20     # - uses: example/lib@{SHA_OLD} # v0.0.1\n\
+             \x20     - uses: example/lib@{SHA_NEW}\n\
+             \x20     # v0.0.2\n",
             SHA_NEW.to_uppercase()
         );
         let found = pins(&repo("example/lib"), &[text, String::new()]);
@@ -454,7 +525,7 @@ mod tests {
         assert_eq!(
             found,
             [pin("v0.11.1", SHA_OLD), pin("v0.12.0", SHA_NEW)],
-            "owner casing, path suffixes, quotes; no tag comment, unpinned and other repos skipped"
+            "owner casing, path suffixes, quotes; no tag comment, unpinned, other repos and comment lines skipped"
         );
         assert!(pins(&repo("example/lib"), &["uses: example/lib@main".into()]).is_empty());
     }
@@ -473,6 +544,8 @@ mod tests {
             r("example/old", true),
             r("example/sandbox", false),
             r("elsewhere/skip", false),
+            r("single/repo", false),
+            r("single/gone", true),
         ];
         let uses = |sha: &str, tag: &str| vec![format!("uses: example/lib@{sha} # {tag}")];
         fake.workflows = [
@@ -483,6 +556,7 @@ mod tests {
             (repo("elsewhere/skip"), uses(SHA_OLD, "v1.0.0")),
             (repo("outside/one"), uses(SHA_NEW, "v2.0.0")),
             (repo("single/repo"), uses(SHA_NEW, "v2.0.0")),
+            (repo("single/gone"), uses(SHA_NEW, "v2.0.0")),
         ]
         .into();
         fake.releases = [(repo("example/lib"), "v2.0.0".to_owned())].into();
@@ -495,22 +569,27 @@ mod tests {
             (
                 repo("example/app"),
                 vec![
-                    pull(5, "renovate/LIB"),
-                    pull(6, "renovate/other"),
-                    pull(7, "release-please--branches--main"),
-                    pull(8, "feature"),
+                    pull(5, "renovate/LIB", "example/app"),
+                    pull(6, "renovate/other", "example/app"),
+                    pull(7, "release-please--branches--main", "example/app"),
+                    pull(8, "feature", "example/app"),
+                    pull(10, "release-please--branches--main", "fork/app"),
                 ],
             ),
             (
                 repo("example/lib"),
-                vec![pull(9, "release-please--branches--main--components--lib")],
+                vec![pull(
+                    9,
+                    "release-please--branches--main--components--lib",
+                    "example/lib",
+                )],
             ),
         ]
         .into();
         let mut library = lib("example/lib");
         library.exclude = vec!["example/sandbox".into()];
         library.include = vec![repo("outside/one")];
-        let config = config(&["example/*", "single/repo"]);
+        let config = config(&["example/*", "single/repo", "single/gone", "single/missing"]);
 
         let report = report(&config, &[library, lib("example/unused")], &fake).unwrap();
 
@@ -519,7 +598,7 @@ mod tests {
         assert_eq!(
             repos,
             ["example/app", "Example/web", "outside/one", "single/repo"],
-            "archived, excluded and out-of-scope repositories are not consumers"
+            "archived (listed or looked up), excluded and out-of-scope repositories are not consumers"
         );
         let app = &report.consumers[0];
         assert_eq!(app.connection, gh);
@@ -533,10 +612,13 @@ mod tests {
                     mismatch: false,
                     status: Some(Status::Behind),
                 }],
-                renovate_prs: vec![pull(5, "renovate/LIB")],
+                renovate_prs: vec![pull(5, "renovate/LIB", "example/app")],
             }]
         );
-        assert_eq!(app.release_prs, [pull(7, "release-please--branches--main")]);
+        assert_eq!(
+            app.release_prs,
+            [pull(7, "release-please--branches--main", "example/app")]
+        );
         let web = &report.consumers[1].libraries[0].versions[0];
         assert_eq!(
             (web.mismatch, web.status),
@@ -548,13 +630,23 @@ mod tests {
         assert_eq!(report.libraries[0].latest.as_deref(), Some("v2.0.0"));
         assert_eq!(
             report.libraries[0].release_prs,
-            [pull(9, "release-please--branches--main--components--lib")]
+            [pull(
+                9,
+                "release-please--branches--main--components--lib",
+                "example/lib"
+            )]
         );
         assert_eq!(report.libraries[1].latest, None);
 
         let calls = fake.calls();
         let count = |c: Call| calls.iter().filter(|x| **x == c).count();
-        assert_eq!(count(Call::Repositories), 1, "listed once per connection");
+        assert_eq!(
+            count(Call::Repositories("example".into())),
+            1,
+            "listed once per connection"
+        );
+        assert_eq!(count(Call::Repository(repo("single/gone"))), 1);
+        assert!(report.errors.is_empty());
         assert_eq!(
             count(Call::WorkflowFiles(repo("example/app"))),
             1,
@@ -581,9 +673,87 @@ mod tests {
         let v = &report.consumers[0].libraries[0].versions[0];
         assert_eq!((v.mismatch, v.status), (true, None));
         assert!(
-            !fake.calls().contains(&Call::Repositories),
+            fake.calls()
+                .iter()
+                .all(|c| !matches!(c, Call::Repositories(_) | Call::Repository(_))),
             "an empty scope lists nothing"
         );
+    }
+
+    #[test]
+    fn renovate_branch_ends_after_the_name() {
+        let lib = repo("example/lib");
+        for (branch, want) in [
+            ("renovate/lib", true),
+            ("Renovate/LIB-1.x", true),
+            ("renovate/lib/v2", true),
+            ("renovate/library", false),
+            ("renovate/li", false),
+            ("renovate/libé", false),
+        ] {
+            assert_eq!(renovate(&lib, branch), want, "{branch}");
+        }
+    }
+
+    #[test]
+    fn merges_names_by_case_and_reports_failing_repositories() {
+        let mut fake = FakeForge::default();
+        let pin = |l: &str| format!("uses: example/{l}@{SHA_OLD} # v1.0.0");
+        fake.workflows = [
+            (repo("example/app"), vec![pin("lib"), pin("ci")]),
+            (repo("example/ok"), vec![pin("lib")]),
+        ]
+        .into();
+        let mut first = lib("example/lib");
+        first.include = vec![
+            repo("example/app"),
+            repo("example/broken"),
+            repo("example/ok"),
+        ];
+        let mut second = lib("example/ci");
+        second.include = vec![repo("Example/APP"), repo("example/broken")];
+        let boom = ForgeError::Other(anyhow::anyhow!("HTTP 500"));
+        fake.fail(Call::WorkflowFiles(repo("example/broken")), boom);
+
+        let report = report(&config(&[]), &[first.clone(), second], &fake).unwrap();
+
+        let repos: Vec<&str> = report.consumers.iter().map(|c| c.repo.0.as_str()).collect();
+        assert_eq!(repos, ["example/app", "example/ok"]);
+        let libs: Vec<&str> = report.consumers[0]
+            .libraries
+            .iter()
+            .map(|u| u.library.0.as_str())
+            .collect();
+        assert_eq!(
+            libs,
+            ["example/lib", "example/ci"],
+            "one consumer across casings"
+        );
+        let calls = fake.calls();
+        let count = |c: Call| calls.iter().filter(|x| **x == c).count();
+        assert_eq!(count(Call::WorkflowFiles(repo("Example/APP"))), 0, "cached");
+        assert_eq!(
+            count(Call::WorkflowFiles(repo("example/broken"))),
+            1,
+            "a failed repository is not retried"
+        );
+        assert_eq!(
+            report.errors,
+            [ScanError {
+                connection: ConnectionId("github".into()),
+                repo: repo("example/broken"),
+                error: "HTTP 500".into(),
+            }]
+        );
+
+        let mut limited = FakeForge::default();
+        limited.workflows = fake.workflows.clone();
+        limited.fail(
+            Call::WorkflowFiles(repo("example/app")),
+            ForgeError::RateLimited { reset_at: None },
+        );
+        let e = super::report(&config(&[]), &[first], &limited).unwrap_err();
+        assert!(format!("{e:#}").contains("rate limit"), "{e:#}");
     }
 
     #[test]

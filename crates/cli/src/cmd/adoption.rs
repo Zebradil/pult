@@ -42,8 +42,9 @@ struct Cell {
     printed: String,
 }
 
-fn plain(s: impl Into<String>) -> Cell {
-    let shown = s.into();
+/// A cell of forge text, control characters dropped.
+fn plain(s: &str) -> Cell {
+    let shown = term::clean(s);
     Cell {
         printed: shown.clone(),
         shown,
@@ -97,7 +98,7 @@ fn table(
     changelog: bool,
     width: usize,
 ) {
-    let header: Vec<Cell> = header.iter().map(|h| plain(*h)).collect();
+    let header: Vec<Cell> = header.iter().map(|h| plain(h)).collect();
     let last = header.len() - 1;
     let mut widths = vec![0; last];
     for row in std::iter::once(&header).chain(rows.iter().map(|(cells, _)| cells)) {
@@ -124,7 +125,7 @@ fn table(
         out.push('\n');
         for pr in prs.iter().filter(|_| changelog) {
             for l in pr.body.lines() {
-                out.push_str(format!("    {l}").trim_end());
+                out.push_str(format!("    {}", term::clean(l)).trim_end());
                 out.push('\n');
             }
         }
@@ -143,7 +144,7 @@ fn render(report: &Report, changelog: bool, links: bool, width: usize) -> String
             let mut cells = vec![plain(&c.repo.0)];
             for lib in &report.libraries {
                 let usage = c.libraries.iter().find(|u| u.library == lib.repo);
-                cells.push(plain(versions(usage, lib.latest.as_deref())));
+                cells.push(plain(&versions(usage, lib.latest.as_deref())));
             }
             let renovate = c.libraries.iter().flat_map(|u| &u.renovate_prs);
             cells.push(numbers(renovate, links));
@@ -153,6 +154,15 @@ fn render(report: &Report, changelog: bool, links: bool, width: usize) -> String
         .collect();
     let mut out = String::new();
     table(&mut out, &header, &rows, changelog, width);
+    if !report.errors.is_empty() {
+        let rows: Vec<_> = report
+            .errors
+            .iter()
+            .map(|e| (vec![plain(&e.repo.0), plain(&e.error)], vec![]))
+            .collect();
+        out.push('\n');
+        table(&mut out, &["not scanned", "error"], &rows, false, width);
+    }
 
     let mut rows = Vec::new();
     for lib in &report.libraries {
@@ -186,7 +196,7 @@ fn render(report: &Report, changelog: bool, links: bool, width: usize) -> String
 
 #[cfg(test)]
 mod tests {
-    use pult_core::adoption::{Consumer, LibraryStatus, Version};
+    use pult_core::adoption::{Consumer, LibraryStatus, ScanError, Version};
     use pult_core::domain::{ConnectionId, RepoName};
 
     use super::*;
@@ -197,6 +207,7 @@ mod tests {
             title: format!("chore(main): release 1.{number}.0"),
             url: format!("https://example.test/pull/{number}"),
             branch: "release-please--branches--main".into(),
+            head_repo: None,
             author: "release-bot[bot]".into(),
             body: body.into(),
         }
@@ -257,6 +268,7 @@ mod tests {
                     release_prs: vec![],
                 },
             ],
+            errors: vec![],
         }
     }
 
@@ -284,5 +296,33 @@ mod tests {
         assert!(text.contains(&fix), "{text}");
         assert!(text.contains("    ## 1.3.0\n\n    * feature\n"), "{text}");
         assert!(text.contains("chore(mai…\n"), "{text}");
+    }
+
+    #[test]
+    fn forge_text_loses_control_characters_and_failures_get_rows() {
+        let mut report = report();
+        report.consumers[1].repo.0 = "example/\x1b[31mweb".into();
+        report.consumers[1].libraries[0].versions[0].tag = "v1.2.0\x1b]0;x\x07".into();
+        report.libraries[0].release_prs[0].title = "evil\x1b[2J title".into();
+        report.libraries[0].release_prs[0].body = "## 1.3.0\x1b[1m\r\n\n* feature\x07".into();
+        report.errors.push(ScanError {
+            connection: ConnectionId("github".into()),
+            repo: RepoName("example/broken".into()),
+            error: "GET /repos/example/broken: HTTP 500\x1b[0m".into(),
+        });
+        let text = render(&report, true, false, 120);
+        assert!(!text.contains('\x1b') && !text.contains('\x07'), "{text:?}");
+        assert!(text.contains("example/[31mweb  v1.2.0]0;x  "), "{text}");
+        assert!(
+            text.contains("evil[2J title\n    ## 1.3.0[1m\n\n    * feature\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "\nnot scanned     error\n\
+                 example/broken  GET /repos/example/broken: HTTP 500[0m\n"
+            ),
+            "{text}"
+        );
     }
 }
