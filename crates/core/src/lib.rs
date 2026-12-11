@@ -2,6 +2,7 @@
 //!
 //! Module layout and ownership: docs/architecture.md. Behaviour: docs/spec.md.
 
+pub mod adoption;
 pub mod api;
 pub mod config;
 pub mod domain;
