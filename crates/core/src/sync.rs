@@ -590,13 +590,10 @@ fn line(c: &Changed) -> String {
     });
     let t = &c.thread;
     let unread = if t.unread { "*" } else { "-" };
-    format!(
+    crate::clean(&format!(
         "{tier} {action} {rule} {} {} {} {unread} {}",
         t.repo.0, t.kind, t.reason, t.title
-    )
-    .chars()
-    .filter(|c| !c.is_control())
-    .collect()
+    ))
 }
 
 /// `notify 1, list 2, none 1`: changed threads per tier, `none` for no match.
@@ -1120,7 +1117,7 @@ mod tests {
     fn log_line_drops_control_characters() {
         let env = Env::new(RULES);
         env.modified(vec![Thread {
-            title: "evil\x1b]8;;https://x\x07title\n".into(),
+            title: "evil\x1b]8;;https://x\x07title\u{202E}\n".into(),
             ..mention("1", 9)
         }]);
         let (out, _) = env.sync(false).unwrap();
