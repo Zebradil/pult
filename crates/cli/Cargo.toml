@@ -21,7 +21,6 @@ pult-core = { path = "../core" }
 pult-forge-github = { path = "../forge-github" }
 serde_json = { workspace = true }
 unicode-width = { workspace = true }
-serde_json = { workspace = true }
 
 [dev-dependencies]
 httpmock = { workspace = true }
