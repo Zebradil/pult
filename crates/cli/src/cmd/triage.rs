@@ -6,7 +6,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
-use pult_core::api::{Api, Batch, BatchSnapshot, Origin, Outcome, ProposalFilter, SnapshotRow};
+use pult_core::api::{
+    Api, Batch, BatchSnapshot, Origin, Outcome, ProposalFilter, ProposalRow, SnapshotRow,
+};
 use pult_core::config::{self, Config};
 use pult_core::domain::{Action, Tier};
 use pult_core::owners::OwnersFile;
@@ -225,7 +227,7 @@ fn parse(line: &str, rows: usize) -> Result<Option<Command>> {
 /// Rule, tier, action, condition, pending count and `auto` (spec §8.2). Tier and action come from
 /// the proposals, so a rule gone from `triage.toml` still has them; `auto` from the rule, since
 /// it is not in the fingerprint and re-proposal never refreshes it.
-fn header(triage: &Triage, batch: &Batch, pending: usize) -> String {
+pub(crate) fn header(triage: &Triage, batch: &Batch, pending: usize) -> String {
     let first = &batch.rows[0];
     let (when, auto) = match triage.rules.iter().find(|r| r.name == batch.rule) {
         Some(r) => (format!("when {}", r.when), r.auto),
@@ -240,6 +242,18 @@ fn header(triage: &Triage, batch: &Batch, pending: usize) -> String {
     )
 }
 
+/// The action, repository, kind and reason cells of a proposal row (`x` when excluded),
+/// shared with the TUI.
+pub(crate) fn cells(r: &ProposalRow, e: &SnapshotRow) -> [String; 4] {
+    let action = if e.excluded { "x" } else { e.action.as_str() };
+    [
+        action.to_owned(),
+        r.repo.0.clone(),
+        r.kind.to_string(),
+        r.reason.clone(),
+    ]
+}
+
 fn table(batch: &Batch, edits: &[SnapshotRow], now: Timestamp, width: usize) -> String {
     let rows: Vec<Vec<String>> = batch
         .rows
@@ -247,16 +261,11 @@ fn table(batch: &Batch, edits: &[SnapshotRow], now: Timestamp, width: usize) -> 
         .zip(edits)
         .zip(1..)
         .map(|((r, e), n)| {
-            let action = if e.excluded { "x" } else { e.action.as_str() };
-            vec![
-                n.to_string(),
-                action.to_owned(),
-                r.repo.0.clone(),
-                r.kind.to_string(),
-                r.reason.clone(),
-                term::age(now, r.updated_at),
-                r.title.clone(),
-            ]
+            let mut row = vec![n.to_string()];
+            row.extend(cells(r, e));
+            row.push(term::age(now, r.updated_at));
+            row.push(r.title.clone());
+            row
         })
         .collect();
     let urls: Vec<String> = batch.rows.iter().map(|r| r.url.clone()).collect();
@@ -287,10 +296,10 @@ const OUTCOMES: [&str; 6] = [
 
 /// Rows per outcome, in [`OUTCOMES`] order.
 #[derive(Debug, Default)]
-struct Counts([usize; 6]);
+pub(crate) struct Counts([usize; 6]);
 
 impl Counts {
-    fn add(&mut self, outcome: &Outcome) {
+    pub(crate) fn add(&mut self, outcome: &Outcome) {
         self.0[match outcome {
             Outcome::Applied => 0,
             Outcome::Overridden => 1,
