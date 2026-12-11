@@ -109,6 +109,20 @@ impl Store {
             .context("reading thread")
     }
 
+    /// pult marked the mirrored thread's current version done.
+    pub(crate) fn is_done(&self, key: &ThreadKey) -> Result<bool> {
+        let done = self
+            .conn
+            .query_row(
+                "SELECT done FROM threads WHERE connection = ?1 AND thread_id = ?2",
+                params![key.connection.0, key.thread.0],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("reading thread")?;
+        Ok(done.unwrap_or(false))
+    }
+
     /// Repositories of a connection's mirrored threads, sorted.
     pub fn repos(&self, connection: &ConnectionId) -> Result<Vec<RepoName>> {
         let mut stmt = self

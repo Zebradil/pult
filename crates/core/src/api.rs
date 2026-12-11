@@ -274,7 +274,19 @@ impl<'a> Api<'a> {
             let outcome = match self.store.thread(key)? {
                 Some(thread) if thread.updated_at == version.updated_at => {
                     let proposal = self.store.pending_proposal(key)?;
-                    self.perform(key, &thread, proposal.as_ref(), action, false, origin)
+                    let already = match action {
+                        Action::Keep => false,
+                        Action::Read => !thread.unread,
+                        Action::Done => self.store.is_done(key)?,
+                    };
+                    // With a pending proposal there is still a decision to record (an `auto`
+                    // `read` rule on a thread read elsewhere); without one, acting again would
+                    // only repeat the forge write and its audit entry.
+                    if already && proposal.is_none() {
+                        Outcome::Skipped
+                    } else {
+                        self.perform(key, &thread, proposal.as_ref(), action, false, origin)
+                    }
                 }
                 _ => Outcome::Skipped,
             };
@@ -1068,6 +1080,47 @@ mod tests {
             ids(&api.pending(&ProposalFilter::default()).unwrap()),
             ["1"]
         );
+    }
+
+    #[test]
+    fn act_skips_a_thread_already_done_or_read() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_thread(&gh(), &thread("1")).unwrap();
+        let fake = FakeForge::default();
+        let rules = [];
+        let api = Api::new(&store, &rules, &fake);
+        for action in [Action::Read, Action::Done] {
+            let outcomes: Vec<Outcome> = (0..2)
+                .map(|_| {
+                    api.act(&[ver("1")], action, Origin::Inbox).unwrap().rows[0]
+                        .1
+                        .clone()
+                })
+                .collect();
+            assert_eq!(outcomes, [Outcome::Applied, Outcome::Skipped], "{action:?}");
+        }
+        assert_eq!(
+            fake.writes(),
+            [
+                Call::MarkRead(ThreadId("1".into())),
+                Call::MarkDone(ThreadId("1".into()))
+            ]
+        );
+        assert_eq!(
+            rows(&store, "SELECT action FROM audit_log"),
+            ["read", "done"]
+        );
+
+        // A pending proposal on a thread read elsewhere is still decided, without a write.
+        let read = Thread {
+            unread: false,
+            ..thread("2")
+        };
+        seed(&store, &read, "bots", Tier::List, Action::Read);
+        let report = api.act(&[ver("2")], Action::Read, Origin::Auto).unwrap();
+        assert_eq!(report.rows[0].1, Outcome::Applied);
+        assert_eq!(fake.writes().len(), 2);
+        assert!(api.pending(&ProposalFilter::default()).unwrap().is_empty());
     }
 
     #[test]
