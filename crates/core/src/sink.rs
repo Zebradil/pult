@@ -1,6 +1,8 @@
 //! The `Sink` seam (docs/architecture.md §3.3): delivers new `notify` proposals outward. v1 has
 //! one sink, [`NotifyCommand`] (spec §6.7).
 
+use std::fmt;
+use std::io::{Read, Seek};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +23,18 @@ pub struct Notice {
     /// The forge's reason for the notification.
     pub reason: String,
 }
+
+/// A notifier ran past its deadline. The caller stops notifying for the rest of the run.
+#[derive(Debug)]
+pub struct TimedOut(pub String);
+
+impl fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TimedOut {}
 
 /// Delivers a notice. The caller logs a failure; it never fails a sync.
 pub trait Sink {
@@ -66,12 +80,13 @@ impl Sink for NotifyCommand {
         let args = self.args(notice);
         let (program, rest) = args.split_first().expect("argv is non-empty");
         // No pipes: stdout is pult's sync log, and a pipe held open by a backgrounded grandchild
-        // would block the wait.
+        // would block the wait. Stderr goes to an anonymous file for the same reason.
+        let mut stderr = tempfile::tempfile().context("creating notifier stderr file")?;
         let mut child = Command::new(program)
             .args(rest)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::from(stderr.try_clone()?))
             .spawn()
             .with_context(|| format!("running notify_command {program}"))?;
         let deadline = Instant::now() + self.timeout;
@@ -82,15 +97,25 @@ impl Sink for NotifyCommand {
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!(
+                return Err(TimedOut(format!(
                     "notify_command {program} timed out after {}s",
                     self.timeout.as_secs_f32()
-                );
+                ))
+                .into());
             }
             thread::sleep(Duration::from_millis(20));
         };
         if !status.success() {
-            bail!("notify_command {program} failed ({status})");
+            // Capped, and read lossily: the notifier controls it.
+            let mut tail = Vec::new();
+            stderr.rewind()?;
+            stderr.take(2048).read_to_end(&mut tail)?;
+            let tail = String::from_utf8_lossy(&tail);
+            let tail = tail.trim();
+            if tail.is_empty() {
+                bail!("notify_command {program} failed ({status})");
+            }
+            bail!("notify_command {program} failed ({status}): {tail}");
         }
         Ok(())
     }
@@ -158,11 +183,16 @@ mod tests {
         let started = Instant::now();
         let e = hang.notify(&notice("x")).unwrap_err();
         assert!(e.to_string().contains("timed out"), "{e:#}");
+        assert!(e.downcast_ref::<TimedOut>().is_some());
         assert!(started.elapsed() < Duration::from_secs(5));
 
         let fail = NotifyCommand::new(sh("exit 3")).unwrap();
         let e = fail.notify(&notice("x")).unwrap_err();
         assert!(e.to_string().contains("failed"), "{e:#}");
+
+        let noisy = NotifyCommand::new(sh("echo boom >&2; exit 1")).unwrap();
+        let e = noisy.notify(&notice("x")).unwrap_err();
+        assert!(e.to_string().ends_with(": boom"), "{e:#}");
         assert!(
             NotifyCommand::new(sh("exit 0"))
                 .unwrap()
