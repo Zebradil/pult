@@ -17,12 +17,10 @@ regex = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 
 [features]
 # `pult_core::testing` (`FakeForge`) for other crates' tests; core's own tests get it via cfg(test).
 testing = []
-
-[dev-dependencies]
-tempfile = { workspace = true }

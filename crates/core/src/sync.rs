@@ -475,7 +475,18 @@ impl<'a> Syncer<'a> {
             };
             match sink.notify(&notice) {
                 Ok(()) => sent += 1,
-                Err(e) => _ = writeln!(err, "notifying thread {}: {e:#}", c.thread.id.0),
+                Err(e) => {
+                    _ = writeln!(
+                        err,
+                        "{}",
+                        crate::clean(&format!("notifying thread {}: {e:#}", c.thread.id.0))
+                    );
+                    // A hung notifier would cost the full timeout again for every thread.
+                    if e.is::<crate::sink::TimedOut>() {
+                        _ = writeln!(err, "notifier timed out; no more notifications this run");
+                        break;
+                    }
+                }
             }
         }
         sent
@@ -640,11 +651,14 @@ mod tests {
     "#;
 
     #[derive(Default)]
-    struct Recorder(RefCell<Vec<Notice>>);
+    struct Recorder(RefCell<Vec<Notice>>, std::cell::Cell<bool>);
 
     impl Sink for Recorder {
         fn notify(&self, n: &Notice) -> Result<()> {
             self.0.borrow_mut().push(n.clone());
+            if self.1.get() {
+                return Err(crate::sink::TimedOut("notifier hung".into()).into());
+            }
             Ok(())
         }
     }
@@ -922,6 +936,23 @@ mod tests {
         assert_eq!(state.next_poll_at, Some(reset));
         assert_eq!(state.cursor, PollCursor::default(), "cursor stays");
         assert!(env.proposals().is_empty());
+    }
+
+    #[test]
+    fn a_notifier_timeout_stops_notifying_for_the_run() {
+        let env = Env::new(RULES);
+        env.modified(vec![mention("1", 9)]);
+        env.sync(false).unwrap();
+        env.sink.1.set(true);
+        env.modified(vec![mention("1", 9), mention("2", 10), mention("3", 10)]);
+        let (_, err) = env.sync(false).unwrap();
+        assert_eq!(
+            env.notices().len(),
+            1,
+            "second notifier call after a timeout"
+        );
+        assert!(err.contains("notifier hung"), "{err}");
+        assert!(err.contains("no more notifications this run"), "{err}");
     }
 
     #[test]
