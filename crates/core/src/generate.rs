@@ -85,7 +85,7 @@ fn write_atomic(path: &Path, content: &str) -> Result<()> {
         name.to_string_lossy(),
         std::process::id()
     ));
-    let written = std::fs::write(&tmp, content)
+    let written = write_synced(&tmp, content)
         .with_context(|| format!("writing {}", tmp.display()))
         .and_then(|()| {
             std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
@@ -94,6 +94,14 @@ fn write_atomic(path: &Path, content: &str) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+/// Write and fsync, so a crash after the rename cannot leave an empty file at the final path.
+fn write_synced(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(content.as_bytes())?;
+    f.sync_all()
 }
 
 #[cfg(test)]

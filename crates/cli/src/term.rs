@@ -32,10 +32,9 @@ pub fn width() -> usize {
         .unwrap_or(120)
 }
 
-/// `s` without control characters: forge text (titles, repository names) must not reach the
-/// terminal with escape sequences of its own.
+/// `s` without control and bidi format characters (see [`pult_core::clean`]).
 pub fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
+    pult_core::clean(s)
 }
 
 /// `s` cleaned, in at most `max` display columns, ending in `…` when cut.
@@ -246,6 +245,7 @@ mod tests {
         assert_eq!(row.matches('\x1b').count(), 4, "{row:?}");
         assert!(!row.contains('\x07'), "{row:?}");
         assert_eq!(clean("a\x1b\\b\r\n\tc"), "a\\bc");
+        assert_eq!(clean("a\u{202E}b\u{2066}c"), "abc");
     }
 
     #[test]
