@@ -298,7 +298,7 @@ Every forge write gets one append-only entry: time, connection, thread id, repos
 
 ### 5.6 Re-proposal after rule changes
 
-At the start of `pult sync` and `pult triage`, pending proposals whose fingerprint differs from the current rules are
+At the start of `pult sync`, `pult triage` and `pult tui`, pending proposals whose fingerprint differs from the current rules are
 re-evaluated from the mirror, without forge calls (ownership from overrides, `owners.toml` or the cache even when
 stale). A proposal whose rule, tier or action changed is superseded by a new one; otherwise only its fingerprint is
 updated. Decided proposals are never re-evaluated, and re-proposal never runs `notify_command`. A rule error during

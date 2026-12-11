@@ -1,6 +1,6 @@
 # ADR 0005: TUI with ratatui on crossterm
 
-Status: accepted, 2026-12-10
+Status: accepted, 2026-12-10; amended by ADR 0011 (a blocking key read replaces the timeout poll)
 
 ## Context
 
