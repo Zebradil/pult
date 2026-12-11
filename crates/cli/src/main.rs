@@ -76,7 +76,7 @@ fn main() -> ExitCode {
         Command::Adoption(args) => cmd::adoption::run(g, args),
     };
     result.unwrap_or_else(|e| {
-        eprintln!("error: {e:#}");
+        eprintln!("{}", term::clean(&format!("error: {e:#}")));
         let unauthorized = e
             .chain()
             .any(|c| matches!(c.downcast_ref(), Some(ForgeError::Unauthorized(_))));

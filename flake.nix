@@ -95,6 +95,8 @@
             workspaceArgs
             // {
               doCheck = true;
+              # The pty test of `pult inbox` runs the binary under `script`.
+              nativeCheckInputs = [ pkgs.util-linux ];
               cargoTestExtraArgs = "--all-targets --no-fail-fast";
             }
           );
