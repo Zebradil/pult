@@ -5,30 +5,25 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-11 18:30 UTC.
+Updated 2026-12-11 19:20 UTC.
 
-- Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
-  M2, M3, M4 (`feat: pult sync, notify sink, owners generate and CLI layout (M4)`), M6 (`1a35205`, `feat(cli): pult
-  inbox (M6)`), each reviewed, fixed and gated.
-- M4 follow-ups (low, from the verification pass): drop bidi format characters (U+202A–U+202E, U+2066–U+2069) in
-  `term::clean` and sync's `line()`; stop notifying for the rest of a run after the first notifier timeout;
-  `owners.toml` has no fsync before the rename; a failed notifier's stderr is not shown.
-- Rebasing a wave-3 branch: apply only its own diff, base = `git merge-base <branch> 3f7e984` (M4's final tip), never
-  `3f7e984` itself, which would revert M4's fixes.
-  - M5 `pult triage`: branch `wt/261210-053426-m5-triage` (`8de4d15` before rebase), reviewed and fixed; being
-    rebased onto `1a35205`, then gated and landed.
-  - M8 adoption: rebased onto `efa6460` and all seven review findings fixed: tip `96e9c01`, local branch
-    `wt/261210-053428-m8-adoption`, backup pushed as `wt/261211-180000-m8-adoption-rebased` (the old remote branch
-    `wt/261210-053428-m8-adoption` at `a8ede31` is stale; not force-pushed). Needs one more rebase onto the tip after
-    M5 lands (conflicts expected only in `smoke.rs`, `crates/cli/Cargo.toml`, `Cargo.lock`), then gate and land.
-    Unverified: `/users/{org}/repos` returns an organisation's public repositories (it backs the `owner/*` scope).
+- Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0–M6 and
+  M8 (M6 `1a35205`, M5 `f252809`, M8 `9246a4b` with spec amendment `c3be98f`), each reviewed, fixed and gated. Each
+  landed tree equals the tree that passed the gate.
+- M4 follow-ups (bidi characters in `term::clean` and sync's `line()`, stop notifying after the first notifier
+  timeout, fsync before the `owners.toml` rename, show a failed notifier's stderr): in progress on
+  `wt/261211-181716-m4-follow-ups`, worktree `.worktrees/wt-261211-181716-m4-follow-ups`.
+- Unverified, from M8: `/users/{org}/repos` returns an organisation's public repositories (it backs the `owner/*`
+  scope).
+- Stale remote branches from wave 3 (`wt/261210-0534*`, `wt/261211-*-rebased*`) are backups only; delete them once
+  the PR is merged.
 - Resumed 2026-12-11 17:20 UTC after the session-only wake-up cron `fc901dbe` never fired. Usage is read from
   `~/.cache/pult-probes/usage.sh` (OAuth usage endpoint). Wake-ups past a pause use `send_later`, which survives
-  the session; the 2026-12-07 test of it fired on time. M5, M6 and M8 branches are pushed as backups.
-- Memory: the VM has 7.8 GB; four parallel cargo builds ran it out. Run gates one at a time; reviewers build with
-  `-j 2`.
-- Next: gate and land M5; rebase, gate and land M8; M4 follow-ups; M7. Fallback wake-up: `send_later` trigger
-  `trig_01Bb8ViBBY6nojt6pxtsJsVK` at 21:45 UTC.
+  the session; the 2026-12-07 test of it fired on time.
+- Memory: the VM has 7.8 GB; four parallel cargo builds ran it out. Run gates one at a time; implementers and
+  reviewers build with `-j 2`.
+- Next: land the M4 follow-ups; M7 (TUI). Fallback wake-up: `send_later` trigger `trig_01Bb8ViBBY6nojt6pxtsJsVK` at
+  21:45 UTC.
 - Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes go under `~/.cache/pult-probes/`.
 
 ## How a milestone runs
