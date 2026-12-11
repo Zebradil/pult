@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use anyhow::anyhow;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +56,35 @@ pub enum ForgeError {
     Other(#[from] anyhow::Error),
 }
 
+/// A repository the identity can see, for the adoption scan (spec §12.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Repository {
+    /// `owner/name`.
+    pub name: RepoName,
+    /// Archived repositories are left out of the scan.
+    pub archived: bool,
+}
+
+/// An open pull request, for the Renovate and release PRs of the adoption view (spec §12.4,
+/// §12.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenPull {
+    /// Pull request number.
+    pub number: u64,
+    /// Title.
+    pub title: String,
+    /// Web page of the pull request.
+    pub url: String,
+    /// Head branch name.
+    pub branch: String,
+    /// Repository of the head branch; another one for a fork, `None` when the fork is gone.
+    pub head_repo: Option<RepoName>,
+    /// Author login.
+    pub author: String,
+    /// Description; release PRs carry their changelog here. Empty when there is none.
+    pub body: String,
+}
+
 /// Result of a forge call.
 pub type Result<T, E = ForgeError> = std::result::Result<T, E>;
 
@@ -90,4 +120,40 @@ pub trait Forge: Send + Sync {
 
     /// The authenticated user's permission on `repo`.
     fn permission(&self, repo: &RepoName) -> Result<Option<Permission>>;
+
+    /// Every repository of `owner`, a user or an organisation, the identity can read (spec §12.1).
+    fn repositories(&self, _owner: &str) -> Result<Vec<Repository>> {
+        Err(not_supported())
+    }
+
+    /// One repository, for `owner/repo` scope entries (spec §12.1).
+    fn repository(&self, _repo: &RepoName) -> Result<Option<Repository>> {
+        Err(not_supported())
+    }
+
+    /// Texts of the `*.yml` and `*.yaml` files in the repository's `.github/workflows/` on the
+    /// default branch; empty when there is no such directory.
+    fn workflow_files(&self, _repo: &RepoName) -> Result<Vec<String>> {
+        Err(not_supported())
+    }
+
+    /// Tag of the latest published, non-prerelease release (spec §12.3).
+    fn latest_release(&self, _repo: &RepoName) -> Result<Option<String>> {
+        Err(not_supported())
+    }
+
+    /// SHA of the commit `tag` points to, annotated tags peeled.
+    fn tag_commit(&self, _repo: &RepoName, _tag: &str) -> Result<Option<String>> {
+        Err(not_supported())
+    }
+
+    /// Open pull requests of `repo`.
+    fn open_pulls(&self, _repo: &RepoName) -> Result<Vec<OpenPull>> {
+        Err(not_supported())
+    }
+}
+
+/// The adoption methods have default bodies so adapters without them still compile.
+fn not_supported() -> ForgeError {
+    ForgeError::Other(anyhow!("not supported"))
 }

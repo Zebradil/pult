@@ -235,13 +235,9 @@ fn owners_generate_writes_the_file() {
 }
 
 #[test]
-fn unimplemented_commands_fail_cleanly() {
+fn usage_errors_exit_2() {
     let server = MockServer::start();
     let setup = Setup::new(&server);
-    let command = "adoption";
-    let (out, _, stderr) = setup.pult(&[command, "--json"]);
-    assert_eq!(out.status.code(), Some(1), "{command}");
-    assert!(stderr.contains("not implemented yet"), "{stderr}");
     let (out, _, _) = setup.pult(&["triage", "--tier", "urgent"]);
     assert_eq!(out.status.code(), Some(2), "usage errors exit 2");
 }
