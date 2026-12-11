@@ -225,7 +225,7 @@ fn parse(line: &str, rows: usize) -> Result<Option<Command>> {
 /// Rule, tier, action, condition, pending count and `auto` (spec §8.2). Tier and action come from
 /// the proposals, so a rule gone from `triage.toml` still has them; `auto` from the rule, since
 /// it is not in the fingerprint and re-proposal never refreshes it.
-fn header(triage: &Triage, batch: &Batch, pending: usize) -> String {
+pub(crate) fn header(triage: &Triage, batch: &Batch, pending: usize) -> String {
     let first = &batch.rows[0];
     let (when, auto) = match triage.rules.iter().find(|r| r.name == batch.rule) {
         Some(r) => (format!("when {}", r.when), r.auto),
@@ -287,10 +287,10 @@ const OUTCOMES: [&str; 6] = [
 
 /// Rows per outcome, in [`OUTCOMES`] order.
 #[derive(Debug, Default)]
-struct Counts([usize; 6]);
+pub(crate) struct Counts([usize; 6]);
 
 impl Counts {
-    fn add(&mut self, outcome: &Outcome) {
+    pub(crate) fn add(&mut self, outcome: &Outcome) {
         self.0[match outcome {
             Outcome::Applied => 0,
             Outcome::Overridden => 1,
