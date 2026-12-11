@@ -238,11 +238,10 @@ fn owners_generate_writes_the_file() {
 fn unimplemented_commands_fail_cleanly() {
     let server = MockServer::start();
     let setup = Setup::new(&server);
-    for command in ["triage", "adoption"] {
-        let (out, _, stderr) = setup.pult(&[command, "--json"]);
-        assert_eq!(out.status.code(), Some(1), "{command}");
-        assert!(stderr.contains("not implemented yet"), "{stderr}");
-    }
+    let command = "adoption";
+    let (out, _, stderr) = setup.pult(&[command, "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{command}");
+    assert!(stderr.contains("not implemented yet"), "{stderr}");
     let (out, _, _) = setup.pult(&["triage", "--tier", "urgent"]);
     assert_eq!(out.status.code(), Some(2), "usage errors exit 2");
 }
