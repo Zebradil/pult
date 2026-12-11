@@ -16,6 +16,7 @@ mod cmd {
 }
 mod forges;
 mod term;
+mod tui;
 
 /// A forge-neutral control desk over your repositories.
 #[derive(Parser)]
@@ -51,6 +52,8 @@ enum Command {
     Owners(cmd::owners::Command),
     /// Library adoption and release status across repositories
     Adoption(cmd::adoption::Args),
+    /// Full-screen inbox and triage views
+    Tui(tui::Args),
 }
 
 /// A usage error found after parsing, such as an unknown connection; it exits 2 (spec §10.4).
@@ -74,6 +77,7 @@ fn main() -> ExitCode {
         Command::Inbox(args) => cmd::inbox::run(g, args),
         Command::Owners(command) => cmd::owners::run(g, command),
         Command::Adoption(args) => cmd::adoption::run(g, args),
+        Command::Tui(args) => tui::run(g, args),
     };
     result.unwrap_or_else(|e| {
         eprintln!("{}", term::clean(&format!("error: {e:#}")));
