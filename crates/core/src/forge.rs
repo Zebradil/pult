@@ -77,6 +77,8 @@ pub struct OpenPull {
     pub url: String,
     /// Head branch name.
     pub branch: String,
+    /// Repository of the head branch; another one for a fork, `None` when the fork is gone.
+    pub head_repo: Option<RepoName>,
     /// Author login.
     pub author: String,
     /// Description; release PRs carry their changelog here. Empty when there is none.
@@ -119,8 +121,13 @@ pub trait Forge: Send + Sync {
     /// The authenticated user's permission on `repo`.
     fn permission(&self, repo: &RepoName) -> Result<Option<Permission>>;
 
-    /// Every repository the authenticated identity can access (spec §12.1).
-    fn repositories(&self) -> Result<Vec<Repository>> {
+    /// Every repository of `owner`, a user or an organisation, the identity can read (spec §12.1).
+    fn repositories(&self, _owner: &str) -> Result<Vec<Repository>> {
+        Err(not_supported())
+    }
+
+    /// One repository, for `owner/repo` scope entries (spec §12.1).
+    fn repository(&self, _repo: &RepoName) -> Result<Option<Repository>> {
         Err(not_supported())
     }
 

@@ -66,8 +66,12 @@ impl Forge for GitHub {
         repos::permission(&self.client, repo)
     }
 
-    fn repositories(&self) -> Result<Vec<Repository>> {
-        adoption::repositories(&self.client)
+    fn repositories(&self, owner: &str) -> Result<Vec<Repository>> {
+        adoption::repositories(&self.client, owner)
+    }
+
+    fn repository(&self, repo: &RepoName) -> Result<Option<Repository>> {
+        adoption::repository_named(&self.client, repo)
     }
 
     fn workflow_files(&self, repo: &RepoName) -> Result<Vec<String>> {
