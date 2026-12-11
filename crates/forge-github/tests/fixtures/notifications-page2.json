@@ -1,0 +1,47 @@
+[
+  {
+    "id": "1002",
+    "unread": false,
+    "reason": "mention",
+    "updated_at": "2026-12-01T09:30:00Z",
+    "subject": {
+      "title": "Uploader times out on large files",
+      "url": "https://api.github.com/repos/example/repo/issues/3",
+      "type": "Issue"
+    },
+    "repository": {
+      "full_name": "example/repo",
+      "html_url": "https://github.com/example/repo"
+    }
+  },
+  {
+    "id": "1003",
+    "unread": true,
+    "reason": "ci_activity",
+    "updated_at": "2026-12-01T08:00:00Z",
+    "subject": {
+      "title": "CI workflow run failed for main branch",
+      "url": null,
+      "type": "CheckSuite"
+    },
+    "repository": {
+      "full_name": "octo-org/api",
+      "html_url": "https://github.com/octo-org/api"
+    }
+  },
+  {
+    "id": "1004",
+    "unread": true,
+    "reason": "subscribed",
+    "updated_at": "2026-12-01T07:00:00Z",
+    "subject": {
+      "title": "v1.2.0",
+      "url": "https://api.github.com/repos/octo-org/api/releases/99",
+      "type": "Release"
+    },
+    "repository": {
+      "full_name": "octo-org/api",
+      "html_url": "https://github.com/octo-org/api"
+    }
+  }
+]

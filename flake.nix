@@ -39,7 +39,15 @@
             p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml
           );
           commonArgs = {
-            src = craneLib.cleanCargoSource ./.;
+            # Cargo sources plus every file under crates/: crates embed SQL migrations and read test
+            # fixtures (docs/adr/0003, docs/architecture.md §8).
+            src = pkgs.lib.cleanSourceWith {
+              src = ./.;
+              name = "source";
+              filter =
+                path: type:
+                craneLib.filterCargoSources path type || pkgs.lib.hasPrefix (toString ./crates) path;
+            };
             strictDeps = true;
             pname = "pult";
             cargoExtraArgs = "--locked -p pult-cli";
@@ -84,7 +92,13 @@
             workspaceArgs // { cargoClippyExtraArgs = "--all-targets -- -D warnings"; }
           );
           test = craneLib.cargoTest (
-            workspaceArgs // { cargoTestExtraArgs = "--all-targets --no-fail-fast"; }
+            workspaceArgs
+            // {
+              doCheck = true;
+              # The pty test of `pult inbox` runs the binary under `script`.
+              nativeCheckInputs = [ pkgs.util-linux ];
+              cargoTestExtraArgs = "--all-targets --no-fail-fast";
+            }
           );
         }
       );

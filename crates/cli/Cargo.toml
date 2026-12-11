@@ -16,3 +16,14 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
+jiff = { workspace = true }
+pult-core = { path = "../core" }
+pult-forge-github = { path = "../forge-github" }
+ratatui = { workspace = true }
+serde_json = { workspace = true }
+unicode-width = { workspace = true }
+
+[dev-dependencies]
+httpmock = { workspace = true }
+pult-core = { path = "../core", features = ["testing"] }
+tempfile = { workspace = true }

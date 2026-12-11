@@ -1,0 +1,32 @@
+[
+  {
+    "id": "1001",
+    "unread": true,
+    "reason": "review_requested",
+    "updated_at": "2026-12-01T10:00:00Z",
+    "subject": {
+      "title": "Add retries to the uploader",
+      "url": "https://api.github.com/repos/example/repo/pulls/7",
+      "type": "PullRequest"
+    },
+    "repository": {
+      "full_name": "example/repo",
+      "html_url": "https://github.com/example/repo"
+    }
+  },
+  {
+    "id": "1002",
+    "unread": false,
+    "reason": "mention",
+    "updated_at": "2026-12-01T09:00:00Z",
+    "subject": {
+      "title": "Uploader times out",
+      "url": "https://api.github.com/repos/example/repo/issues/3",
+      "type": "Issue"
+    },
+    "repository": {
+      "full_name": "example/repo",
+      "html_url": "https://github.com/example/repo"
+    }
+  }
+]

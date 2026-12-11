@@ -1,1 +1,92 @@
-//! GitHub forge adapter for pult.
+//! GitHub forge adapter for pult: the `Forge` trait over the GitHub REST API with blocking `ureq`.
+
+mod adoption;
+mod client;
+mod notifications;
+mod pulls;
+mod repos;
+mod runs;
+
+use pult_core::domain::{Permission, PullFacts, RepoName, Team, Thread, ThreadId, WorkflowRun};
+use pult_core::forge::{Forge, OpenPull, Poll, PollCursor, Repository, Result};
+
+use crate::client::Client;
+
+/// One GitHub connection authenticated with a user token.
+pub struct GitHub {
+    client: Client,
+}
+
+impl GitHub {
+    /// A connection to the REST API at `api_url` (`https://api.github.com`, or a GitHub
+    /// Enterprise `https://host/api/v3`) authenticated with `token`.
+    pub fn new(api_url: &str, token: &str) -> Self {
+        Self {
+            client: Client::new(api_url, token),
+        }
+    }
+}
+
+impl Forge for GitHub {
+    fn poll_notifications(&self, cursor: &PollCursor) -> Result<Poll> {
+        notifications::poll(&self.client, cursor)
+    }
+
+    fn current_user(&self) -> Result<String> {
+        repos::current_user(&self.client)
+    }
+
+    fn current_teams(&self) -> Result<Vec<Team>> {
+        repos::current_teams(&self.client)
+    }
+
+    fn pull(&self, repo: &RepoName, number: u64) -> Result<Option<PullFacts>> {
+        pulls::pull(&self.client, repo, number)
+    }
+
+    fn mark_read(&self, thread: &ThreadId) -> Result<()> {
+        self.client
+            .patch(&format!("/notifications/threads/{}", thread.0))
+    }
+
+    fn mark_done(&self, thread: &ThreadId) -> Result<()> {
+        self.client
+            .delete(&format!("/notifications/threads/{}", thread.0))
+    }
+
+    fn failed_workflow_run(&self, thread: &Thread) -> Result<Option<WorkflowRun>> {
+        runs::failed_run(&self.client, thread)
+    }
+
+    fn codeowners(&self, repo: &RepoName) -> Result<Option<String>> {
+        repos::codeowners(&self.client, repo)
+    }
+
+    fn permission(&self, repo: &RepoName) -> Result<Option<Permission>> {
+        repos::permission(&self.client, repo)
+    }
+
+    fn repositories(&self, owner: &str) -> Result<Vec<Repository>> {
+        adoption::repositories(&self.client, owner)
+    }
+
+    fn repository(&self, repo: &RepoName) -> Result<Option<Repository>> {
+        adoption::repository_named(&self.client, repo)
+    }
+
+    fn workflow_files(&self, repo: &RepoName) -> Result<Vec<String>> {
+        adoption::workflow_files(&self.client, repo)
+    }
+
+    fn latest_release(&self, repo: &RepoName) -> Result<Option<String>> {
+        adoption::latest_release(&self.client, repo)
+    }
+
+    fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {
+        adoption::tag_commit(&self.client, repo, tag)
+    }
+
+    fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
+        adoption::open_pulls(&self.client, repo)
+    }
+}
