@@ -21,8 +21,7 @@ Updated 2026-12-11 17:30 UTC.
     flake's test check, else it skips.
   - M5 `pult triage`: branch `wt/261210-053426-m5-triage` (`8de4d15`), reviewed and fixed, not rebased or gated.
   - M8 adoption: branch `wt/261210-053428-m8-adoption` (`a8ede31`, pushed as a backup), reviewed; fix list:
-    1. Medium: forge/workflow text reaches the terminal raw (cmd/adoption.rs ~171 PR title, ~126 `--changelog` body, ~81 tag; tag regex `S+` accepts ESC). Use `term::clean` for title, tag, repo; for bodies keep `
-` but drop other control chars. Also `release_prs` (core adoption.rs ~342) must require the PR head repository to be the base repository (no fork PRs).
+    1. Medium: forge/workflow text reaches the terminal raw (cmd/adoption.rs ~171 PR title, ~126 `--changelog` body, ~81 tag; tag regex `\S+` accepts ESC). Use `term::clean` for title, tag, repo; for bodies keep `\n` but drop other control chars. Also `release_prs` (core adoption.rs ~342) must require the PR head repository to be the base repository (no fork PRs).
     2. Medium: URLs built without encoding (forge-github adoption.rs ~82, ~100): percent-encode each path segment and the tag (`my ci.yml`, `<v1>`, `v1#x`). A repository that fails mid-scan becomes an error row instead of failing the whole report. Tests.
     3. Medium: `owner/*` scope only sees `/user/repos`; list `/users/{owner}/repos` for each `owner/*` pattern (covers orgs) and check `archived` for exact `owner/repo` entries too (§12.1). Tests.
     4. Low: skip workflow lines whose first non-space char is `#`; amend spec §12.2 in a separate `docs:` commit.
