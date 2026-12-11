@@ -370,8 +370,8 @@ repository's `/actions` page; a lookup failure is logged and never fails the run
 For each proposal made in this run with tier `notify` on an unread thread, outside a seed run, pult runs
 `notify_command` through the `Sink` seam: an argv template, no shell, placeholders `{repo}`, `{url}` (§6.6),
 `{rule}`, `{reason}` and `{title}`, with `{title}` substituted last since only it might contain a placeholder. An
-empty or absent `notify_command` disables it. The command runs with stdin, stdout and stderr closed and is
-killed after 10 s, since it would otherwise hold `sync.lock`. A failure or timeout is logged and not retried until
+empty or absent `notify_command` disables it. The command runs with stdin and stdout closed and stderr captured, and is
+killed after 10 s, since it would otherwise hold `sync.lock`. A failure is logged with the first 2 KiB of its stderr, a timeout is logged and ends notifying for the rest of the run; neither is retried until
 the thread's next update.
 
 ### 6.8 Seed run
@@ -426,7 +426,7 @@ reviews, so live classification keeps gh-tamis parity
 ### 7.3 `pult owners generate`
 
 Computes the verdict (§7.2) for every repository of the connection in the mirror plus any `--repo owner/name`, and
-rewrites `owners.toml` atomically (temp file, rename) with the header of §2.5. Prints counts of added, changed and
+rewrites `owners.toml` atomically (temp file, fsync, rename) with the header of §2.5. Prints counts of added, changed and
 removed entries. Flags: `--connection <id>`, `--repo` (repeatable). Overrides in `triage.toml` keep winning.
 
 ## 8 `pult triage`
