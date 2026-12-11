@@ -5,7 +5,7 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-11 21:50 UTC.
+Updated 2026-12-11 22:40 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0–M6 and
   M8 (M6 `1a35205`, M5 `f252809`, M8 `9246a4b` with spec amendment `c3be98f`), each reviewed, fixed and gated. Each
@@ -25,10 +25,13 @@ Updated 2026-12-11 21:50 UTC.
   reviewers build with `-j 2`.
 - Paused 19:45–21:45 UTC at 73 % five-hour usage; the `send_later` wake-up fired on time. Seven-day usage 62 %,
   resets 2026-12-13 23:00 UTC.
-- M7 (TUI, §11) in progress since 21:46 UTC: branch `wt/261211-214536-m7-tui`, worktree
-  `.worktrees/wt-261211-214536-m7-tui`, cut from `4c5f7a9`. Fallback wake-up: `send_later` trigger
-  `trig_01BarxcgsnjViPR4ws1EcDRL` at 2026-12-12 02:45 UTC.
-- Next: gate, review, fix round, land M7; then the PR is ready for the owner's review.
+- M7 (TUI, §11) landed (`7382cf3`, docs `6ef85e2`: ADR 0011, spec §5.6, ADR 0005 amended) after review and one fix
+  round. Not tried in a real terminal against a populated store; a tmux smoke run (start, Tab, `q`) passed.
+- All milestones (M0–M8) and the M4 follow-ups are on the integration branch. The run is complete: no wake-up is
+  scheduled.
+- Next: the owner reviews draft PR #4 ("For the owner" below), then rebases it onto `main` and fast-forwards. After
+  the merge, delete the backup branches `wt/261210-0534*`, `wt/261211-*-rebased*`, `wt/261211-181716-m4-follow-ups`
+  and `wt/261211-214536-m7-tui`.
 - Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes go under `~/.cache/pult-probes/`.
 
 ## How a milestone runs
@@ -104,6 +107,8 @@ Decisions made without you (each has an ADR; change any by editing the ADR and t
 - [ ] Ownership: generated `owners.toml`, overrides in `triage.toml`, and, in the generator only, an `admin` permission fallback when
   CODEOWNERS names no team ([ADR 0009](adr/0009-ownership-generated-file-and-overrides.md)).
 - [ ] `triage.toml` takes a gh-tamis config unchanged ([ADR 0010](adr/0010-gh-tamis-compatible-triage-config.md)).
+- [ ] TUI: re-proposal at start, snapshot kept until applied or left, `d`/`r` act on one row, `o` opens http(s)
+  links only, blocking key read instead of a timeout poll ([ADR 0011](adr/0011-tui-snapshot-filters-and-keys.md)).
 
 Spec ambiguities resolved:
 

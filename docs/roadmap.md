@@ -16,7 +16,7 @@ milestone: [architecture.md §2](architecture.md#2-modules-and-ownership); how a
 | M5 | `pult triage`: batches, table, line commands, snapshot apply, TTY refusal, filters, `--limit`, `--json` | §8, §10.1–§10.3, §10.5 | M4 | 3 | done |
 | M6 | `pult inbox`: attention items, order, `d`/`r` commands, no-terminal output, filters, `--json` | §9, §10 | M4 | 3 | done |
 | M8 | v1.1 adoption view: `adoption.toml`, `Forge` adoption methods and GitHub impl, workflow scan, versions, Renovate and release PRs, output, `--json` | §2.6, §12 | M2, M4 | 3 | done |
-| M7 | TUI: inbox and triage views over the command/query API | §11 | M5, M6 | 4 | planned |
+| M7 | TUI: inbox and triage views over the command/query API | §11 | M5, M6 | 4 | done |
 
 Waves: wave 1 runs M1, M2 and M3 in parallel on the M0 skeleton; wave 2 is M4 alone; wave 3 runs M5, M6 and M8 in
 parallel; wave 4 is M7.
@@ -49,3 +49,5 @@ parallel; wave 4 is M7.
 - 2026-12-11: resumed 17:20 UTC (the session-only wake-up never fired). Wave 3 landed: M6 (`1a35205`), M5
   (`f252809`), M8 (`9246a4b`, spec amendment `c3be98f`). M4 follow-ups landed (`9bb94cd`). Paused 19:45 UTC at
   73 % usage before M7.
+- 2026-12-11: M7 started 21:46 UTC after the wake-up; reviewed, one fix round (Ctrl/Alt chords, setup without
+  panic, shared row cells), gated and landed (`7382cf3`, docs `6ef85e2`). All milestones done.
