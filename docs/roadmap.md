@@ -47,4 +47,5 @@ parallel; wave 4 is M7.
 - 2026-12-10: paused 01:27–05:34 UTC at 80 % usage. Wave 3 (M5, M6, M8) started on M4's tip while M4 is reviewed.
 - 2026-12-10: M4 landed after review, fix round and verification. Paused 06:20 UTC at 83 % usage.
 - 2026-12-11: resumed 17:20 UTC (the session-only wake-up never fired). Wave 3 landed: M6 (`1a35205`), M5
-  (`f252809`), M8 (`9246a4b`, spec amendment `c3be98f`). M4 follow-ups started.
+  (`f252809`), M8 (`9246a4b`, spec amendment `c3be98f`). M4 follow-ups landed (`9bb94cd`). Paused 19:45 UTC at
+  73 % usage before M7.
