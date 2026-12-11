@@ -5,7 +5,7 @@ State of the unattended implementation of pult v1, the TUI and v1.1, for the nex
 
 ## Where things stand
 
-Updated 2026-12-10 06:25 UTC.
+Updated 2026-12-11 17:30 UTC.
 
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0, M1,
   M2, M3, M4 (`feat: pult sync, notify sink, owners generate and CLI layout (M4)`), each reviewed, fixed and
@@ -20,11 +20,19 @@ Updated 2026-12-10 06:25 UTC.
     text; unknown `--connection` exits 2 now (update its test). Its pty test needs `script` (util-linux) in the
     flake's test check, else it skips.
   - M5 `pult triage`: branch `wt/261210-053426-m5-triage` (`8de4d15`), reviewed and fixed, not rebased or gated.
-  - M8 adoption: branch `wt/261210-053428-m8-adoption`, reviewed; fix list in the session scratchpad
-    `m8-fixes.md` (escapes, URL encoding, `owner/*` scope listing, commented lines, case, renovate prefix).
+  - M8 adoption: branch `wt/261210-053428-m8-adoption` (`a8ede31`, pushed as a backup), reviewed; fix list:
+    1. Medium: forge/workflow text reaches the terminal raw (cmd/adoption.rs ~171 PR title, ~126 `--changelog` body, ~81 tag; tag regex `S+` accepts ESC). Use `term::clean` for title, tag, repo; for bodies keep `
+` but drop other control chars. Also `release_prs` (core adoption.rs ~342) must require the PR head repository to be the base repository (no fork PRs).
+    2. Medium: URLs built without encoding (forge-github adoption.rs ~82, ~100): percent-encode each path segment and the tag (`my ci.yml`, `<v1>`, `v1#x`). A repository that fails mid-scan becomes an error row instead of failing the whole report. Tests.
+    3. Medium: `owner/*` scope only sees `/user/repos`; list `/users/{owner}/repos` for each `owner/*` pattern (covers orgs) and check `archived` for exact `owner/repo` entries too (§12.1). Tests.
+    4. Low: skip workflow lines whose first non-space char is `#`; amend spec §12.2 in a separate `docs:` commit.
+    5. Low: lowercase repository names in the cache key and consumer map key (core adoption.rs ~172, ~263).
+    6. Low: `renovate/<lib>` must be followed by end, `-` or `/`; amend §12.4 in the same docs commit.
+    7. Tests: URL encoding, annotated tag following limit, failing repository mid-scan.
   - All three edit the stub list in `crates/cli/tests/smoke.rs` and add `serde_json` to `crates/cli/Cargo.toml`.
-- Paused at 83 % usage (06:20 UTC); nothing new starts until the reset at 10:30 UTC. Wake-up cron `fc901dbe` at
-  10:34 UTC (session-only). Usage watcher stopped (memory); usage is read by hand.
+- Resumed 2026-12-11 17:20 UTC after the session-only wake-up cron `fc901dbe` never fired. Usage is read from
+  `~/.cache/pult-probes/usage.sh` (OAuth usage endpoint). Wake-ups past a pause use `send_later`, which survives
+  the session; the 2026-12-07 test of it fired on time. M5, M6 and M8 branches are pushed as backups.
 - Memory: the VM has 7.8 GB; four parallel cargo builds ran it out. Run gates one at a time; reviewers build with
   `-j 2`.
 - Next: M6 part 2, M8 fix round, rebase M5 and M8, gate and land M5, M6, M8 one at a time; M4 follow-ups; M7.
