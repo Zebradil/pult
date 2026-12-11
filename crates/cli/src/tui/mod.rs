@@ -15,7 +15,7 @@ use pult_core::owners::OwnersFile;
 use pult_core::rules::Triage;
 use pult_core::store::Store;
 use pult_core::sync;
-use ratatui::crossterm::event::{self, KeyCode, KeyModifiers};
+use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyModifiers};
 
 use crate::cmd::inbox::TierFilter;
 use crate::forges::{self, Forges};
@@ -62,21 +62,38 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     let names: Vec<String> = triage.rules.iter().map(|r| r.name.clone()).collect();
     let api = Api::new(&store, &names, &forges);
     let mut app = app::App::new(api, &triage, inbox, proposals)?;
-    ratatui::run(|terminal| -> Result<()> {
-        while !app.quit {
-            terminal.draw(|f| view::draw(f, &app, Timestamp::now()))?;
-            let Some(key) = event::read()?.as_key_press_event() else {
-                continue;
-            };
-            // Raw mode swallows the interrupt signal; Ctrl-C quits like `q`.
-            if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-                break;
-            }
-            app.key(key.code, &open)?;
-        }
-        Ok(())
-    })?;
+    let mut terminal = ratatui::try_init().context("setting up the terminal")?;
+    let result = event_loop(&mut terminal, &mut app);
+    ratatui::restore();
+    result?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut app::App) -> Result<()> {
+    while !app.quit {
+        terminal.draw(|f| view::draw(f, app, Timestamp::now()))?;
+        let Some(key) = event::read()?.as_key_press_event() else {
+            continue;
+        };
+        // Raw mode swallows the interrupt signal; Ctrl-C quits like `q`.
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            break;
+        }
+        // Ctrl-D and the like must not act as the bare letter: `d` marks a thread done.
+        let Some(code) = plain(key) else {
+            continue;
+        };
+        app.key(code, &open)?;
+    }
+    Ok(())
+}
+
+/// The key's code, unless Ctrl or Alt is held: such chords are not the bare key's command.
+fn plain(key: KeyEvent) -> Option<KeyCode> {
+    (!key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT))
+    .then_some(key.code)
 }
 
 /// The inbox filter (spec §9.4) and the proposal filter (§8.1) from the flags; no proposal
@@ -150,5 +167,14 @@ mod tests {
         assert_eq!(proposals.limit, Some(5));
         assert!(filters(&args(&[]), Vec::new()).1.unwrap().tiers.is_empty());
         assert!(filters(&args(&["none"]), Vec::new()).1.is_none());
+    }
+
+    #[test]
+    fn control_and_alt_chords_are_not_bare_keys() {
+        let key = |m| KeyEvent::new(KeyCode::Char('d'), m);
+        assert_eq!(plain(key(KeyModifiers::NONE)), Some(KeyCode::Char('d')));
+        assert_eq!(plain(key(KeyModifiers::SHIFT)), Some(KeyCode::Char('d')));
+        assert_eq!(plain(key(KeyModifiers::CONTROL)), None);
+        assert_eq!(plain(key(KeyModifiers::ALT)), None);
     }
 }
