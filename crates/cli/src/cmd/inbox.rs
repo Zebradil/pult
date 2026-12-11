@@ -171,6 +171,16 @@ fn command(line: &str, rows: usize) -> Result<Command> {
     }
 }
 
+/// The tier, repository, kind and reason cells of an inbox row, shared with the TUI.
+pub(crate) fn cells(item: &AttentionItem) -> [String; 4] {
+    [
+        item.tier.map_or("-", Tier::as_str).to_owned(),
+        item.repo.0.clone(),
+        item.kind.as_str().to_owned(),
+        item.reason.clone(),
+    ]
+}
+
 /// The numbered table (spec §9.3). In a terminal (`width` given) titles are OSC 8 links cut to
 /// the width; otherwise a URL column takes the links' place and nothing is cut.
 fn listing(items: &[AttentionItem], now: Timestamp, width: Option<usize>) -> String {
@@ -181,14 +191,9 @@ fn listing(items: &[AttentionItem], now: Timestamp, width: Option<usize>) -> Str
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let mut row = vec![
-                (i + 1).to_string(),
-                item.tier.map_or("-", Tier::as_str).to_owned(),
-                item.repo.0.clone(),
-                item.kind.as_str().to_owned(),
-                item.reason.clone(),
-                term::age(now, item.updated_at),
-            ];
+            let mut row = vec![(i + 1).to_string()];
+            row.extend(cells(item));
+            row.push(term::age(now, item.updated_at));
             if width.is_none() {
                 row.push(item.url.clone());
             }

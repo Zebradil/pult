@@ -1,7 +1,6 @@
 //! Drawing `pult tui` (spec §11): a view line, the triage header, the table, the status line.
 
 use jiff::Timestamp;
-use pult_core::domain::Tier;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Modifier, Style};
@@ -10,6 +9,7 @@ use ratatui::widgets::{Paragraph, Row, Table, TableState};
 use unicode_width::UnicodeWidthStr;
 
 use super::app::{App, View};
+use crate::cmd::{inbox, triage};
 use crate::term::{age, clean};
 
 const HELP: &str = "\
@@ -68,16 +68,10 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
     let (head, rows, selected, empty) = match app.view {
         View::Inbox => {
             let rows = app.items.iter().map(|i| {
-                let tier = i.tier.map_or("-", Tier::as_str).to_owned();
-                [
-                    tier,
-                    i.repo.0.clone(),
-                    i.kind.as_str().to_owned(),
-                    i.reason.clone(),
-                ]
-                .into_iter()
-                .chain([age(now, i.updated_at), i.title.clone()])
-                .collect()
+                inbox::cells(i)
+                    .into_iter()
+                    .chain([age(now, i.updated_at), i.title.clone()])
+                    .collect()
             });
             (
                 "tier",
@@ -92,16 +86,10 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
             }
             let rows = app.batches.get(app.batch).map_or(&[][..], |b| &b.rows);
             let rows = rows.iter().zip(&app.edits).map(|(r, e)| {
-                let action = if e.excluded { "x" } else { e.action.as_str() };
-                [
-                    action.to_owned(),
-                    r.repo.0.clone(),
-                    r.kind.to_string(),
-                    r.reason.clone(),
-                ]
-                .into_iter()
-                .chain([age(now, r.updated_at), r.title.clone()])
-                .collect()
+                triage::cells(r, e)
+                    .into_iter()
+                    .chain([age(now, r.updated_at), r.title.clone()])
+                    .collect()
             });
             ("action", rows.collect(), app.row, "No pending proposals.")
         }
