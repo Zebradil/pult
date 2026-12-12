@@ -105,8 +105,9 @@ Every forge call goes through `pult_core::forge::Forge`, a blocking, `Send + Syn
 | `permission(&RepoName) -> Option<Permission>` | generator | §7.2 |
 
 `PollCursor` is opaque to the core: the adapter fills it in, the store keeps it as JSON. `ForgeError` has variants
-only for what callers act on: `Unauthorized` (exit 1 with a hint about the secret), `RateLimited { reset_at }` (sync
-stores `next_poll_at`, spec §6.9), and `Other`.
+only for what callers act on: `Unauthorized` (exit 1 with a hint about the secret), `Forbidden` (one resource
+denied while the credentials work; per-repository lookups degrade instead of failing, spec §7.4),
+`RateLimited { reset_at }` (sync stores `next_poll_at`, spec §6.9), and `Other`.
 
 M8 adds the adoption methods (repositories in scope with their `archived` flag, workflow files, latest release, tag
 commit, open PRs with head branch, author and body) with

@@ -85,7 +85,7 @@ A secret is an inline table with exactly one key. A plain string where a secret 
 | --- | --- |
 | `{ env = "GH_TOKEN" }` | The variable's value; unset or empty is an error. |
 | `{ file = "~/.config/pult/token" }` | The file's content, surrounding whitespace trimmed; `~/` expands to `$HOME`; empty is an error. |
-| `{ command = ["gh", "auth", "token", "--user", "alice"] }` | The command's stdout, trimmed. Run without a shell, 30 s timeout. A non-zero exit is an error that quotes the first line of stderr. |
+| `{ command = ["gh", "auth", "token", "--user", "alice"] }` | The command's stdout, trimmed. Run without a shell, 30 s timeout, which also covers reading its output: a background process the command leaves holding stdout or stderr open makes it an error. A non-zero exit is an error that quotes the first line of stderr. |
 
 A secret is resolved at most once per process and only when a forge call needs it: `pult triage --json` and
 `pult inbox --json` never resolve one. Secret values never reach stdout, stderr, logs, the store or `--json`.
@@ -336,8 +336,8 @@ live lookup is needed.
 ### 6.4 Classify everything before any side effect
 
 The run builds the rule variables and evaluates the rules for every changed thread first. Any rule error, or any
-enrichment error, fails the run: nothing is stored, the cursor stays, and the next run retries after the rule is
-fixed. Without this order, a failure halfway would leave earlier notifications sent and unrecorded, and the next run
+enrichment error except a denied repository (§7.4), fails the run: nothing is stored, the cursor stays, and the next
+run retries after the rule or the forge error is fixed. Without this order, a failure halfway would leave earlier notifications sent and unrecorded, and the next run
 would send them again (gh-tamis 7488207). Then the failed-run lookups of §6.6 run, and one transaction stores the
 mirror, the superseded and new proposals, the cursor and `next_poll_at`. Side effects (§6.5, §6.7) start only after
 that commit. The notifications of §6.7 go first, straight after the commit, so no later failure (a closed
@@ -428,6 +428,19 @@ reviews, so live classification keeps gh-tamis parity
 Computes the verdict (§7.2) for every repository of the connection in the mirror plus any `--repo owner/name`, and
 rewrites `owners.toml` atomically (temp file, fsync, rename) with the header of §2.5. Prints counts of added, changed and
 removed entries. Flags: `--connection <id>`, `--repo` (repeatable). Overrides in `triage.toml` keep winning.
+
+### 7.4 Denied repositories
+
+A forge can deny one repository while the credentials work: on GitHub, an HTTP 403 that is not a rate limit, as for
+an organisation behind SSO the token was not authorised for, or a fine-grained token without access to that
+repository. A retry would fail the same way, so such a denial never fails a run:
+
+- `pult sync` counts the repository as not owned (`why = "unreadable: <error>"`), caches that verdict like any
+  live lookup (§3.4), and classifies a denied pull request without its facts. Each denial logs one line to stderr.
+- `pult owners generate` writes the same not-owned verdict for the repository and goes on with the others.
+
+Rejected credentials (HTTP 401), a rate limit and any other error still fail the run. A 403 on a call that is not
+per repository, such as the notifications themselves, fails it too.
 
 ## 8 `pult triage`
 
