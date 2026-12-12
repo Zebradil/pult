@@ -37,18 +37,21 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     let store = Store::open(&state_dir)?;
     let forges = Forges::new(&config);
     let sink = NotifyCommand::new(triage.notify_command.clone());
-    Syncer {
+    let sink = sink.as_ref().map(|s| s as &dyn Sink);
+    let result = Syncer {
         store: &store,
         triage: &triage,
         owners: &owners,
         forges: &forges,
-        sink: sink.as_ref().map(|s| s as &dyn Sink),
+        sink,
     }
     .run(
         &connections,
         args.full,
         &mut std::io::stdout().lock(),
         &mut std::io::stderr().lock(),
-    )?;
+    );
+    sync::report_failure(&state_dir, sink, &result, &mut std::io::stderr().lock());
+    result?;
     Ok(ExitCode::SUCCESS)
 }

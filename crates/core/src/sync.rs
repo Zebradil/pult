@@ -49,6 +49,50 @@ pub fn lock(state_dir: &Path) -> Result<Option<File>> {
     }
 }
 
+/// Send one notice through `sink` when sync starts failing, and arm it again once a run
+/// succeeds (§6.10): under launchd a failing sync is otherwise silent. The marker
+/// `sync.failed` in `state_dir` holds the error between runs. Problems are logged to `err`.
+pub fn report_failure(
+    state_dir: &Path,
+    sink: Option<&dyn Sink>,
+    result: &Result<()>,
+    err: &mut dyn Write,
+) {
+    let marker = state_dir.join("sync.failed");
+    let Err(e) = result else {
+        match std::fs::remove_file(&marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                _ = writeln!(err, "removing {}: {e}", marker.display());
+            }
+            _ => {}
+        }
+        return;
+    };
+    if marker.exists() {
+        return;
+    }
+    // Without the marker the notice would repeat every run, so no marker, no notice.
+    if let Err(w) = std::fs::write(&marker, format!("{e:#}\n")) {
+        _ = writeln!(err, "writing {}: {w}", marker.display());
+        return;
+    }
+    let Some(sink) = sink else { return };
+    let notice = Notice {
+        title: crate::clean(&format!("pult sync is failing: {e:#}")),
+        repo: "pult".into(),
+        url: String::new(),
+        rule: "sync-failed".into(),
+        reason: "error".into(),
+    };
+    if let Err(e) = sink.notify(&notice) {
+        _ = writeln!(
+            err,
+            "{}",
+            crate::clean(&format!("notifying the failure: {e:#}"))
+        );
+    }
+}
+
 /// The fingerprint proposals record: the rules fingerprint (§4.6) combined with the verdicts of
 /// `owners.toml`, since a regenerated file changes `owned` as much as an edited override does.
 pub fn fingerprint(triage: &Triage, owners: &OwnersFile) -> String {
@@ -407,6 +451,11 @@ impl<'a> Syncer<'a> {
         self.store.write(|| {
             for t in &threads {
                 self.store.upsert_thread(conn, t)?;
+            }
+            // Reads and dones made on the forge's website leave `updated_at` alone, so only a
+            // listing of the whole inbox sees them (§6.2).
+            if full {
+                self.store.mark_unlisted_done(conn, &threads)?;
             }
             for ((repo, _), facts) in &pulls {
                 if let Some(facts) = facts {
@@ -1221,6 +1270,41 @@ mod tests {
             "notify keep mention example/repo PullRequest mention * evil]8;;https://xtitle\n"
         );
     }
+    #[test]
+    fn full_poll_marks_threads_gone_from_the_inbox_done() {
+        let env = Env::new(RULES);
+        env.modified(vec![mention("1", 9), mention("2", 9)]);
+        env.sync(false).unwrap();
+        // Thread 1 read on the website, thread 2 marked done there: same `updated_at`.
+        env.modified(vec![Thread {
+            unread: false,
+            ..mention("1", 9)
+        }]);
+        env.sync(true).unwrap();
+        assert_eq!(
+            rows(
+                &env.store,
+                "SELECT thread_id || ' ' || unread || done || attention FROM thread_view ORDER BY thread_id"
+            ),
+            ["1 000", "2 110"]
+        );
+    }
+
+    #[test]
+    fn a_failing_sync_notifies_once_until_it_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = Recorder::default();
+        let mut err = Vec::new();
+        let failed: Result<()> = Err(anyhow::anyhow!("rule broken"));
+        for result in [&failed, &failed, &Ok(()), &failed] {
+            report_failure(dir.path(), Some(&sink), result, &mut err);
+        }
+        let titles: Vec<String> = sink.0.borrow().iter().map(|n| n.title.clone()).collect();
+        assert_eq!(titles, ["pult sync is failing: rule broken"; 2]);
+        assert!(dir.path().join("sync.failed").exists());
+        assert!(err.is_empty());
+    }
+
     #[test]
     fn lock_is_exclusive() {
         let dir = tempfile::tempdir().unwrap();

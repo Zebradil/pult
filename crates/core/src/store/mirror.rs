@@ -249,6 +249,31 @@ impl Store {
         Ok(())
     }
 
+    /// Mark done every mirrored thread of `connection` missing from `listed`, a listing of the
+    /// whole forge inbox: it was marked done outside pult (spec §6.2). Returns the number marked.
+    pub(crate) fn mark_unlisted_done(
+        &self,
+        connection: &ConnectionId,
+        listed: &[Thread],
+    ) -> Result<usize> {
+        let listed: std::collections::HashSet<&str> =
+            listed.iter().map(|t| t.id.0.as_str()).collect();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT thread_id FROM threads WHERE connection = ?1 AND NOT done")?;
+        let open: Vec<String> = stmt
+            .query_map(params![connection.0], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut marked = 0;
+        for id in open.iter().filter(|id| !listed.contains(id.as_str())) {
+            marked += self.conn.execute(
+                "UPDATE threads SET done = 1 WHERE connection = ?1 AND thread_id = ?2",
+                params![connection.0, id],
+            )?;
+        }
+        Ok(marked)
+    }
+
     /// Prune threads not updated for 30 days that have no pending proposal and are no attention
     /// item, with their proposals, workflow runs and now unreferenced PR facts (spec §3.7).
     /// Decisions and audit entries stay. Returns the number of threads pruned.
