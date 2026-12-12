@@ -92,6 +92,14 @@ pub fn verdict(
     }
 }
 
+/// The verdict for a repository the forge denies reading (spec §7.4): not owned, saying why.
+pub fn denied(error: &crate::forge::ForgeError) -> Ownership {
+    Ownership {
+        owned: false,
+        why: format!("unreadable: {error}"),
+    }
+}
+
 /// Resolution (§7.1) over inputs the caller has gathered: the `not_owned` and `owned` patterns
 /// of `triage.toml`, the `owners.toml` entry, and a fresh cache entry. `None` means a live lookup
 /// is needed.

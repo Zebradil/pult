@@ -81,9 +81,13 @@ fn main() -> ExitCode {
     };
     result.unwrap_or_else(|e| {
         eprintln!("{}", term::clean(&format!("error: {e:#}")));
-        let unauthorized = e
-            .chain()
-            .any(|c| matches!(c.downcast_ref(), Some(ForgeError::Unauthorized(_))));
+        // A 403 on the notifications themselves, as a fine-grained token gets, also reaches here.
+        let unauthorized = e.chain().any(|c| {
+            matches!(
+                c.downcast_ref(),
+                Some(ForgeError::Unauthorized(_) | ForgeError::Forbidden(_))
+            )
+        });
         if unauthorized {
             eprintln!(
                 "hint: check the connection's `token` in pult.toml: it must resolve to a user \

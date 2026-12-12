@@ -8,7 +8,8 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 
 use crate::api::ForgeProvider;
-use crate::domain::{ConnectionId, RepoName};
+use crate::domain::{ConnectionId, RepoName, Team};
+use crate::forge::{self, Forge, ForgeError};
 use crate::owners::{self, OwnersFile};
 use crate::store::Store;
 
@@ -47,16 +48,13 @@ pub fn generate(
             .context("reading the current user's teams")?;
         let mut table = BTreeMap::new();
         for repo in repos {
-            let codeowners = forge
-                .codeowners(&repo)
-                .with_context(|| format!("reading CODEOWNERS of {}", repo.0))?;
-            let permission = match codeowners.as_deref().and_then(owners::primary_team) {
-                Some(_) => None,
-                None => forge
-                    .permission(&repo)
-                    .with_context(|| format!("reading permission on {}", repo.0))?,
+            let verdict = match lookup(forge, &repo, &teams) {
+                Ok(verdict) => verdict,
+                Err(e @ ForgeError::Forbidden(_)) => owners::denied(&e),
+                Err(e) => {
+                    return Err(e).with_context(|| format!("reading ownership of {}", repo.0));
+                }
             };
-            let verdict = owners::verdict(codeowners.as_deref(), &teams, permission);
             table.insert(repo.0, verdict);
         }
         let old = file.0.insert(conn.clone(), table).unwrap_or_default();
@@ -76,6 +74,16 @@ pub fn generate(
 
 /// Write via a temporary file in the same directory and a rename, so readers never see half a
 /// file.
+/// The generator's verdict (§7.2): CODEOWNERS, then the permission when it names no team.
+fn lookup(forge: &dyn Forge, repo: &RepoName, teams: &[Team]) -> forge::Result<owners::Ownership> {
+    let codeowners = forge.codeowners(repo)?;
+    let permission = match codeowners.as_deref().and_then(owners::primary_team) {
+        Some(_) => None,
+        None => forge.permission(repo)?,
+    };
+    Ok(owners::verdict(codeowners.as_deref(), teams, permission))
+}
+
 fn write_atomic(path: &Path, content: &str) -> Result<()> {
     let name = path
         .file_name()
@@ -183,6 +191,50 @@ mod tests {
         assert_eq!(permission_calls, 1);
         let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(leftovers.len(), 1, "temporary file left behind");
+    }
+
+    #[test]
+    fn a_denied_repository_is_not_owned_and_the_rest_is_written() {
+        use crate::testing::Call;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("owners.toml");
+        let store = Store::open_in_memory().unwrap();
+        let gh = ConnectionId("github".into());
+        let forge = FakeForge::default();
+        let denied = || ForgeError::Forbidden("HTTP 403".into());
+        forge.fail(Call::Codeowners(repo("sso-org/api")), denied());
+        forge.fail(Call::Permission(repo("alice/x")), denied());
+        let now: Timestamp = "2026-12-10T09:00:00Z".parse().unwrap();
+        let extra = [repo("sso-org/api"), repo("alice/x"), repo("alice/y")];
+        generate(
+            &path,
+            &store,
+            &forge,
+            std::slice::from_ref(&gh),
+            &extra,
+            now,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for denied in ["sso-org/api", "alice/x"] {
+            assert!(
+                text.contains(&format!(
+                    "\"{denied}\" = {{ owned = false, why = \"unreadable: forge denied access: HTTP 403\" }}"
+                )),
+                "{text}"
+            );
+        }
+        assert!(text.contains("\"alice/y\" = { owned = false, why = \"no CODEOWNERS team\" }"));
+
+        forge.fail(
+            Call::Codeowners(repo("alice/y")),
+            ForgeError::Unauthorized("HTTP 401".into()),
+        );
+        let e = generate(&path, &store, &forge, &[gh], &extra, now).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("reading ownership of alice/y"),
+            "{e:#}"
+        );
     }
 
     #[test]

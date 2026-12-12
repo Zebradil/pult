@@ -301,6 +301,20 @@ impl<'a> Syncer<'a> {
             .collect();
         let pulls: HashMap<_, _> = fetch_pulls(forge, &wanted.into_iter().collect::<Vec<_>>())?
             .into_iter()
+            .map(|(pr, facts)| {
+                let facts = facts.unwrap_or_else(|e| {
+                    _ = writeln!(
+                        err,
+                        "{} {}: {}#{}: {e}; classified without its facts",
+                        secs(now),
+                        conn.0,
+                        pr.0.0,
+                        pr.1
+                    );
+                    None
+                });
+                (pr, facts)
+            })
             .collect();
 
         let mut owned = HashMap::new();
@@ -320,10 +334,23 @@ impl<'a> Syncer<'a> {
                                 .context("reading the current user's teams")?,
                         ),
                     };
-                    let codeowners = forge
-                        .codeowners(repo)
-                        .with_context(|| format!("reading CODEOWNERS of {}", repo.0))?;
-                    let v = owners::verdict(codeowners.as_deref(), teams, None);
+                    let v = match forge.codeowners(repo) {
+                        Ok(codeowners) => owners::verdict(codeowners.as_deref(), teams, None),
+                        Err(e @ ForgeError::Forbidden(_)) => {
+                            _ = writeln!(
+                                err,
+                                "{} {}: {}: {e}; counted as not owned",
+                                secs(now),
+                                conn.0,
+                                repo.0
+                            );
+                            owners::denied(&e)
+                        }
+                        Err(e) => {
+                            return Err(e)
+                                .with_context(|| format!("reading CODEOWNERS of {}", repo.0));
+                        }
+                    };
                     cache.push((
                         repo.clone(),
                         Ownership {
@@ -549,12 +576,13 @@ fn classify<'t>(
         })
 }
 
-/// PR facts, up to [`PARALLEL_PULLS`] requests at a time (§6.3). Any error fails the run.
+/// PR facts, up to [`PARALLEL_PULLS`] requests at a time (§6.3). A denied pull request comes back
+/// as its [`ForgeError::Forbidden`] (§7.4); any other error fails the run.
 #[allow(clippy::type_complexity)]
 fn fetch_pulls(
     forge: &dyn Forge,
     wanted: &[(RepoName, u64)],
-) -> Result<Vec<((RepoName, u64), Option<PullFacts>)>> {
+) -> Result<Vec<((RepoName, u64), Result<Option<PullFacts>, ForgeError>)>> {
     let mut out = Vec::with_capacity(wanted.len());
     for chunk in wanted.chunks(PARALLEL_PULLS) {
         let results: Vec<_> = std::thread::scope(|s| {
@@ -568,7 +596,12 @@ fn fetch_pulls(
                 .collect()
         });
         for ((repo, n), result) in chunk.iter().zip(results) {
-            let facts = result.with_context(|| format!("fetching pull request {}#{n}", repo.0))?;
+            let facts = match result {
+                Err(e) if !matches!(e, ForgeError::Forbidden(_)) => {
+                    return Err(e).with_context(|| format!("fetching pull request {}#{n}", repo.0));
+                }
+                facts => facts,
+            };
             out.push(((repo.clone(), *n), facts));
         }
     }
@@ -1090,6 +1123,37 @@ mod tests {
             .filter(|c| matches!(c, Call::Codeowners(_) | Call::CurrentTeams))
             .count();
         assert_eq!(lookups, 2);
+    }
+
+    #[test]
+    fn a_denied_repository_degrades_instead_of_failing_the_run() {
+        let env = Env::new(RULES);
+        env.modified(vec![]);
+        env.sync(false).unwrap();
+        let repo = RepoName("example/repo".into());
+        let denied = || ForgeError::Forbidden("HTTP 403".into());
+        env.forge.fail(Call::Codeowners(repo.clone()), denied());
+        env.forge.fail(Call::Pull(repo.clone(), 1), denied());
+        env.modified(vec![mention("1", 9)]);
+        let (_, err) = env.sync(false).unwrap();
+        assert!(err.contains("example/repo#1: forge denied access"), "{err}");
+        assert!(err.contains("counted as not owned"), "{err}");
+        assert_eq!(env.proposals(), ["1 mention pending"]);
+        let cached = env.store.cached_ownership(&gh(), &repo).unwrap().unwrap();
+        assert!(!cached.owned && cached.why.starts_with("unreadable: "));
+
+        // Rejected credentials still fail the run and store nothing.
+        let other = RepoName("example/other".into());
+        env.forge.fail(
+            Call::Codeowners(other.clone()),
+            ForgeError::Unauthorized("HTTP 401".into()),
+        );
+        env.modified(vec![Thread {
+            repo: other,
+            ..mention("2", 9)
+        }]);
+        assert!(env.sync(false).is_err());
+        assert_eq!(env.proposals(), ["1 mention pending"]);
     }
 
     /// A log destination that is gone, as stdout is under a closed pipe.

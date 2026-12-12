@@ -45,6 +45,10 @@ pub enum ForgeError {
     /// The token was rejected or lacks a scope; the user must fix the secret.
     #[error("forge rejected the credentials: {0}")]
     Unauthorized(String),
+    /// The credentials work, but this one resource is denied: an organisation behind SSO the token
+    /// was not authorised for, or a token without access to one repository.
+    #[error("forge denied access: {0}")]
+    Forbidden(String),
     /// Rate limit exhausted; retry after `reset_at` when the forge says.
     #[error("forge rate limit exhausted")]
     RateLimited {

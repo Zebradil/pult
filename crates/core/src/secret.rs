@@ -5,6 +5,7 @@ use std::fmt;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -153,12 +154,15 @@ fn run(argv: &[String], timeout: Duration) -> Result<String> {
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("running secret command {program}"))?;
-    // Drain both pipes on threads so a chatty command cannot block on a full pipe.
+    // Drain both pipes on threads so a chatty command cannot block on a full pipe. Pipes, not
+    // files, keep the secret off disk; the channels let the reads share the command's deadline.
     let drain = |mut pipe: Box<dyn Read + Send>| {
+        let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let mut buf = Vec::new();
-            pipe.read_to_end(&mut buf).map(|_| buf)
-        })
+            _ = tx.send(pipe.read_to_end(&mut buf).map(|_| buf));
+        });
+        rx
     };
     let stdout = drain(Box::new(child.stdout.take().expect("piped stdout")));
     let stderr = drain(Box::new(child.stderr.take().expect("piped stderr")));
@@ -177,10 +181,20 @@ fn run(argv: &[String], timeout: Duration) -> Result<String> {
         }
         thread::sleep(Duration::from_millis(20));
     };
-    let joined = |handle: thread::JoinHandle<std::io::Result<Vec<u8>>>| {
-        handle
-            .join()
-            .map_err(|_| anyhow!("reading output of secret command {program}"))?
+    // A process the command left running in the background inherits its pipes, so EOF waits for
+    // that process too. The floor gives a command that exited just before the deadline time to
+    // have its output read.
+    let joined = |rx: mpsc::Receiver<std::io::Result<Vec<u8>>>| {
+        let left = deadline
+            .saturating_duration_since(Instant::now())
+            .max(Duration::from_millis(500));
+        rx.recv_timeout(left)
+            .map_err(|_| {
+                anyhow!(
+                    "secret command {program} exited, but a process it started still holds \
+                     its output open"
+                )
+            })?
             .with_context(|| format!("reading output of secret command {program}"))
     };
     let stdout = joined(stdout)?;
@@ -253,6 +267,21 @@ mod tests {
     fn command_times_out() {
         let err = run(&sh("while :; do :; done"), Duration::from_millis(100)).unwrap_err();
         assert!(format!("{err:#}").contains("timed out"), "{err:#}");
+    }
+
+    #[test]
+    fn a_background_process_holding_stdout_cannot_hang_resolution() {
+        let started = Instant::now();
+        // stderr goes away so the leftover sleep holds only the stdout pipe, not the test's log.
+        let err = run(
+            &sh("echo s3cret; sleep 5 2>/dev/null &"),
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("still holds its output open"), "{msg}");
+        assert!(!msg.contains("s3cret"), "{msg}");
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

@@ -328,7 +328,7 @@ fn status_mapping() {
     let err = |name: &str| gh.permission(&repo(&format!("a/{name}"))).unwrap_err();
 
     assert!(matches!(err("unauthorized"), ForgeError::Unauthorized(_)));
-    assert!(matches!(err("forbidden"), ForgeError::Unauthorized(_)));
+    assert!(matches!(err("forbidden"), ForgeError::Forbidden(_)));
     let ForgeError::RateLimited { reset_at } = err("primary") else {
         panic!("expected RateLimited");
     };

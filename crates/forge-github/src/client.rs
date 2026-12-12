@@ -127,7 +127,7 @@ pub(crate) fn check(
             None if status == 429 || mentions_rate_limit(&mut res) => {
                 ForgeError::RateLimited { reset_at: None }
             }
-            None => ForgeError::Unauthorized(format!("{what}: HTTP 403")),
+            None => ForgeError::Forbidden(format!("{what}: HTTP 403")),
         }),
         _ => Err(anyhow!("{what}: HTTP {status}").into()),
     }
