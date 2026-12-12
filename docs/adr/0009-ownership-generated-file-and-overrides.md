@@ -25,3 +25,7 @@ One file that a generator writes and a human edits needs merge logic to keep the
   reviewed; a parity run without `owners.toml` matches gh-tamis. `not_owned` restores gh-tamis's verdict per
   repository.
 - The live lookup costs up to two extra calls per new repository (CODEOWNERS locations, permission).
+- An `owners.toml` entry wins over the live lookup (spec §7.1), so a repository whose CODEOWNERS changes keeps its
+  generated verdict until the generator runs again. Rerun it after team or CODEOWNERS changes.
+- The `admin` fallback over-claims in an organisation where the user is an admin of every repository: review the
+  verdicts whose reason is the permission, and correct them with `not_owned`.

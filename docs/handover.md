@@ -10,12 +10,14 @@ Updated 2026-12-11 22:40 UTC.
 - Integration branch `wt/261210-001316-pult-v1`, worktree `.worktrees/wt-261210-001316-pult-v1`. Landed: M0–M6 and
   M8 (M6 `1a35205`, M5 `f252809`, M8 `9246a4b` with spec amendment `c3be98f`), each reviewed, fixed and gated. Each
   landed tree equals the tree that passed the gate.
-- M4 follow-ups landed (`9bb94cd`, spec `dfaea13`), reviewed and gated. Low review findings left open: the
-  notifier's stderr capture file is unbounded during the 10 s timeout (a flooding notifier could fill the disk;
-  `RLIMIT_FSIZE` or accept); `clean` leaves the bidi marks U+200E, U+200F and U+061C; the parent directory is not
-  fsynced after the `owners.toml` rename (only rename durability needs it).
-- Unverified, from M8: `/users/{org}/repos` returns an organisation's public repositories (it backs the `owner/*`
+- M4 follow-ups landed (`9bb94cd`, spec `dfaea13`), reviewed and gated. Of the low review findings, `clean` now
+  also drops U+200E, U+200F and U+061C. Accepted by the owner, not to be raised again: the notifier's stderr capture
+  file is unbounded during the 10 s timeout (the notifier is the owner's own command, and the timeout caps it); the
+  parent directory is not fsynced after the `owners.toml` rename (the file can be regenerated).
+- Verified 2026-12-12: `/users/{org}/repos` returns an organisation's public repositories (it backs the `owner/*`
   scope).
+- Owner review 2026-12-12: the decisions below are accepted. It added the `--full` reconciliation of threads handled
+  on the website (spec §6.2), the failure notice (spec §6.10) and two consequences to ADR 0009.
 - Stale remote branches from wave 3 (`wt/261210-0534*`, `wt/261211-*-rebased*`) are backups only; delete them once
   the PR is merged.
 - Resumed 2026-12-11 17:20 UTC after the session-only wake-up cron `fc901dbe` never fired. Usage is read from
@@ -29,8 +31,8 @@ Updated 2026-12-11 22:40 UTC.
   round. Not tried in a real terminal against a populated store; a tmux smoke run (start, Tab, `q`) passed.
 - All milestones (M0–M8) and the M4 follow-ups are on the integration branch. The run is complete: no wake-up is
   scheduled.
-- Next: the owner reviews draft PR #4 ("For the owner" below), then rebases it onto `main` and fast-forwards. After
-  the merge, delete the backup branches `wt/261210-0534*`, `wt/261211-*-rebased*`, `wt/261211-181716-m4-follow-ups`
+- Next: PR #4 merged into `main` by fast-forward on 2026-12-12. Delete the backup branches `wt/261210-0534*`,
+  `wt/261211-*-rebased*`, `wt/261211-181716-m4-follow-ups`
   and `wt/261211-214536-m7-tui`.
 - Disk: `/tmp` is a 3.9 GB root filesystem shared with Nix builds; probes go under `~/.cache/pult-probes/`.
 
@@ -94,41 +96,43 @@ Updated 2026-12-11 22:40 UTC.
 
 Decisions made without you (each has an ADR; change any by editing the ADR and the spec):
 
-- [ ] Errors: `thiserror` only where callers branch, `anyhow` elsewhere ([ADR 0001](adr/0001-error-handling.md)).
-- [ ] Store: `rusqlite` with bundled SQLite ([ADR 0002](adr/0002-sqlite-with-rusqlite.md)); migrations as embedded
+- [x] Errors: `thiserror` only where callers branch, `anyhow` elsewhere ([ADR 0001](adr/0001-error-handling.md)).
+- [x] Store: `rusqlite` with bundled SQLite ([ADR 0002](adr/0002-sqlite-with-rusqlite.md)); migrations as embedded
   SQL plus `user_version` ([ADR 0003](adr/0003-schema-migrations.md)).
-- [ ] Tests: `httpmock`, since `mockito` fails the licence check ([ADR 0004](adr/0004-http-mocking-with-httpmock.md)).
-- [ ] TUI: `ratatui` with its `crossterm` re-export ([ADR 0005](adr/0005-tui-with-ratatui.md)).
-- [ ] Time: `jiff`; `cel` built without `chrono`, so rules lose `timestamp()`/`duration()`
+- [x] Tests: `httpmock`, since `mockito` fails the licence check ([ADR 0004](adr/0004-http-mocking-with-httpmock.md)).
+- [x] TUI: `ratatui` with its `crossterm` re-export ([ADR 0005](adr/0005-tui-with-ratatui.md)).
+- [x] Time: `jiff`; `cel` built without `chrono`, so rules lose `timestamp()`/`duration()`
   ([ADR 0006](adr/0006-time-with-jiff.md)).
-- [ ] `deny.toml` will allow `CDLA-Permissive-2.0` for `webpki-roots`, as sklad does
+- [x] `deny.toml` will allow `CDLA-Permissive-2.0` for `webpki-roots`, as sklad does
   ([ADR 0007](adr/0007-tls-roots-and-cdla-licence.md)).
-- [ ] Blocking I/O, no async runtime ([ADR 0008](adr/0008-blocking-io.md)).
-- [ ] Ownership: generated `owners.toml`, overrides in `triage.toml`, and, in the generator only, an `admin` permission fallback when
+- [x] Blocking I/O, no async runtime ([ADR 0008](adr/0008-blocking-io.md)).
+- [x] Ownership: generated `owners.toml`, overrides in `triage.toml`, and, in the generator only, an `admin` permission fallback when
   CODEOWNERS names no team ([ADR 0009](adr/0009-ownership-generated-file-and-overrides.md)).
-- [ ] `triage.toml` takes a gh-tamis config unchanged ([ADR 0010](adr/0010-gh-tamis-compatible-triage-config.md)).
-- [ ] TUI: re-proposal at start, snapshot kept until applied or left, `d`/`r` act on one row, `o` opens http(s)
+- [x] `triage.toml` takes a gh-tamis config unchanged ([ADR 0010](adr/0010-gh-tamis-compatible-triage-config.md)).
+- [x] TUI: re-proposal at start, snapshot kept until applied or left, `d`/`r` act on one row, `o` opens http(s)
   links only, blocking key read instead of a timeout poll ([ADR 0011](adr/0011-tui-snapshot-filters-and-keys.md)).
 
 Spec ambiguities resolved:
 
-- [ ] Attention item definition: unread, not done, effective action `keep` (spec §9.1).
-- [ ] `x` records an `excluded` override with no write and counts as `keep` afterwards (spec §5.3).
-- [ ] `auto` applies a rule's whole pending backlog, including after the seed run (spec §6.5, §6.8).
-- [ ] Rule edits re-propose pending proposals at the next sync or triage (spec §5.6).
-- [ ] A rule error fails the whole sync run, as in gh-tamis (spec §6.4).
-- [ ] v1 has one user-token identity per connection; the GitHub App identity waits for a feature that opens PRs
+- [x] Attention item definition: unread, not done, effective action `keep` (spec §9.1).
+- [x] `x` records an `excluded` override with no write and counts as `keep` afterwards (spec §5.3).
+- [x] `auto` applies a rule's whole pending backlog, including after the seed run (spec §6.5, §6.8).
+- [x] Rule edits re-propose pending proposals at the next sync or triage (spec §5.6).
+- [x] A rule error fails the whole sync run, as in gh-tamis (spec §6.4).
+- [x] v1 has one user-token identity per connection; the GitHub App identity waits for a feature that opens PRs
   (spec §2.2).
-- [ ] Rate limit: sync exits 0 and waits for the reset (spec §6.9).
-- [ ] A sync lock file makes a second concurrent sync exit at once (spec §6.1).
+- [x] Rate limit: sync exits 0 and waits for the reset (spec §6.9).
+- [x] A sync lock file makes a second concurrent sync exit at once (spec §6.1).
 
 Needs the real inbox or your machine:
 
 - [ ] Parity run: pult and gh-tamis on the same inbox on the work MacBook; differences in `owned` point at the
   ADR 0009 generator fallback if `owners.toml` is present.
 - [ ] Confirm the CheckSuite notification title format used for the failed-run lookup (spec §6.6).
-- [ ] Whether a done thread returns to the GitHub inbox on new activity (spec §5.4).
-- [ ] Whether fine-grained or App tokens can read notifications (spec §2.2).
+- [ ] Whether reading a thread or marking it done on the website changes its `updated_at` (spec §6.2).
+- [ ] Schedule `pult sync --full` hourly next to the regular sync (spec §6.2).
+- [x] A done thread returns to the GitHub inbox on new activity (spec §5.4); confirmed by the owner.
+- [x] Fine-grained and App tokens can't read notifications (spec §2.2); GitHub's REST docs.
 
 ## Prompt for a new session
 

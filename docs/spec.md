@@ -70,7 +70,8 @@ scope = ["alice/*", "octo-org/*"]   # repositories for `adoption`
 
 - The table key (`github` above) is the connection id. It appears in the store, in `--connection` and in `--json`.
 - `token` is a secret reference (§2.3). The notifications API needs a user token; a gh OAuth token works.
-  Fine-grained and GitHub App tokens can't read notifications _(unverified)_.
+  Fine-grained and GitHub App tokens can't read notifications: GitHub documents these endpoints for classic
+  personal access tokens only.
 - `scope` lists `owner/*` and `owner/repo` patterns, matched case-insensitively. Notifications are not filtered by
   scope: the inbox is the user's.
 - Several connections are allowed; `pult sync` handles them in turn. v1 is tested with one.
@@ -288,8 +289,8 @@ excluded the thread (`x 3,7`): an exclusion has no forge write, records the over
 
 When `pult sync` sees a thread with a newer `updated_at` than the mirror's, the thread's open proposal becomes
 `superseded`, any decision on the previous version stops governing it, its `done` flag clears, and the rules propose
-again. Decision history and the audit log keep the earlier versions. Whether GitHub brings a done thread back on new
-activity is _(unverified)_; if it does not, such threads stay out of pult as well.
+again. Decision history and the audit log keep the earlier versions. GitHub brings a done thread back to the inbox on new
+activity, so it reaches pult as such an update.
 
 ### 5.5 Audit log
 
@@ -326,6 +327,11 @@ connection's run. The new cursor asks again 10 minutes before the request time, 
 notifications late; threads whose `updated_at` equals the mirror's are unchanged and skipped. `next_poll_at` becomes
 now plus `X-Poll-Interval` (60 s when absent). `--full` starts from an empty cursor: every thread in the inbox is
 re-enriched and re-mirrored, but only threads with a new `updated_at` get new proposals.
+
+Reading a thread or marking it done on the forge's website leaves its `updated_at` alone, so incremental polls
+never see it _(unverified)_. A `--full` poll lists the whole inbox: it refreshes `unread`, and marks done every
+mirrored thread missing from the listing, without a forge write or audit entry. Schedule `pult sync --full` next to
+the regular sync (hourly, say) so `pult inbox` drops threads handled on the website.
 
 ### 6.3 Enrichment
 
@@ -393,6 +399,14 @@ like any other, so the first `pult triage` walks the backlog. `auto` rules apply
 - Exit 0 on success, including `304`, a gated connection and a held lock. A rate limit stores `next_poll_at` at the
   reset time, prints a note and exits 0. Any other error exits 1. A `--connection` that is not in `pult.toml` is a
   usage error (exit 2).
+
+### 6.10 Failure notice
+
+Under launchd a failing sync only writes to a log. When a run fails (exit 1) and the state directory has no
+`sync.failed`, pult writes the error there and runs `notify_command` once with `{title}` `pult sync is failing:
+<error>`, `{repo}` `pult`, `{rule}` `sync-failed`, `{reason}` `error` and an empty `{url}`. Later failing runs stay
+quiet while the file exists; the next successful run removes it. Errors before the store opens, such as an invalid
+`triage.toml`, come before `notify_command` is known and send nothing.
 
 ## 7 Ownership
 
