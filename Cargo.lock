@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "pult-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1429,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "pult-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cel",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "pult-forge-github"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "httpmock",
