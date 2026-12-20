@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use pult_core::api::{Api, AttentionItem, InboxFilter, Origin, Outcome};
 use pult_core::config::{self, Config};
 use pult_core::domain::{Action, ParseError, Tier};
+use pult_core::filter::RowFilter;
 use pult_core::store::Store;
 
 use crate::forges::{self, Forges};
@@ -25,6 +26,9 @@ pub struct Args {
     /// Only threads of this connection (repeatable)
     #[arg(long, value_name = "ID")]
     pub connection: Vec<String>,
+    /// Filter expression, e.g. "tier:notify|digest repo:owner/* is:unread"
+    #[arg(long, value_name = "EXPRESSION")]
+    pub filter: Option<RowFilter>,
     /// At most this many items
     #[arg(long, value_name = "N")]
     pub limit: Option<usize>,
@@ -68,6 +72,7 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
             wanted => forges::select(&config, wanted)?,
         },
         limit: args.limit,
+        query: args.filter.clone().unwrap_or_default(),
     };
     let store = Store::open(&state_dir)?;
     let forges = Forges::new(&config);

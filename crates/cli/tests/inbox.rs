@@ -134,6 +134,48 @@ fn filters_narrow_the_list() {
 }
 
 #[test]
+fn filter_expression_combines_with_flags_before_limiting() {
+    let dir = setup(UNUSED_API);
+    let (code, stdout, stderr) = pult(&dir, &["--filter", "repo:example/*", "--limit", "1"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("Title 12"), "{stdout}");
+    assert!(!stdout.contains("Title 11") && !stdout.contains("Title 10"));
+
+    let (code, stdout, stderr) = pult(
+        &dir,
+        &[
+            "--filter",
+            r#"tier:notify|digest is:unread age<4h "TITLE 12""#,
+            "--tier",
+            "digest",
+            "--repo",
+            "EXAMPLE/*",
+            "--connection",
+            "github",
+            "--limit",
+            "1",
+            "--json",
+        ],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    let items: Vec<serde_json::Value> = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["thread_id"], "12");
+
+    let (code, stdout, stderr) = pult(
+        &dir,
+        &["--tier", "notify", "--filter", "tier:digest", "--json"],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stdout.trim(), "[]");
+
+    let (code, stdout, stderr) = pult(&dir, &["--filter", "unknown:key"]);
+    assert_eq!(code, Some(2));
+    assert!(stdout.is_empty());
+    assert!(stderr.contains("unknown filter key"), "{stderr}");
+}
+
+#[test]
 fn json_lists_attention_items_in_order() {
     let dir = setup(UNUSED_API);
     let (code, stdout, stderr) = pult(&dir, &["--json"]);

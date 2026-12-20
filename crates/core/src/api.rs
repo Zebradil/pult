@@ -7,9 +7,9 @@ use std::cmp::Reverse;
 use anyhow::{Context, Result};
 use jiff::Timestamp;
 
-use crate::domain::{Action, ConnectionId, RepoName, Thread, Tier};
+use crate::domain::{Action, ConnectionId, Thread, Tier};
+use crate::filter::RowFilter;
 use crate::forge::Forge;
-use crate::owners;
 use crate::store::{AuditEntry, Override, Proposal, ProposalStatus, Store};
 
 pub use crate::store::{AttentionItem, Origin, ProposalRow, ThreadKey};
@@ -69,6 +69,8 @@ pub struct InboxFilter {
     pub connections: Vec<ConnectionId>,
     /// At most this many items.
     pub limit: Option<usize>,
+    /// Additional search terms, combined with the flags.
+    pub query: RowFilter,
 }
 
 /// Pending proposals of one rule (spec §8.1).
@@ -179,15 +181,16 @@ impl<'a> Api<'a> {
     /// Pending proposals grouped into batches: rules in `triage.toml` order, then rules no
     /// longer configured by name; rows newest first; `limit` splits a rule's rows (spec §8.1).
     pub fn batches(&self, filter: &ProposalFilter) -> Result<Vec<Batch>> {
+        let tiers: Vec<_> = filter.tiers.iter().copied().map(Some).collect();
+        let flags = RowFilter::from_flags(&tiers, &filter.repos, &filter.connections);
+        let now = Timestamp::now();
         let mut rows: Vec<ProposalRow> = self
             .store
             .pending_rows()?
             .into_iter()
             .filter(|r| {
-                keeps(&filter.rules, &r.rule)
-                    && keeps(&filter.tiers, &r.tier)
-                    && keeps(&filter.connections, &r.connection)
-                    && keeps_repo(&filter.repos, &r.repo)
+                (filter.rules.is_empty() || filter.rules.contains(&r.rule))
+                    && flags.matches(r.into(), now)
             })
             .collect();
         let rank = |rule: &str| self.rules.iter().position(|r| r == rule);
@@ -215,15 +218,13 @@ impl<'a> Api<'a> {
     /// Attention items after filters: by tier, threads without one last, then newest first
     /// (spec §9.1, §9.2).
     pub fn attention(&self, filter: &InboxFilter) -> Result<Vec<AttentionItem>> {
+        let flags = RowFilter::from_flags(&filter.tiers, &filter.repos, &filter.connections);
+        let now = Timestamp::now();
         let mut items: Vec<AttentionItem> = self
             .store
             .attention_items()?
             .into_iter()
-            .filter(|i| {
-                keeps(&filter.tiers, &i.tier)
-                    && keeps(&filter.connections, &i.connection)
-                    && keeps_repo(&filter.repos, &i.repo)
-            })
+            .filter(|i| flags.matches(i.into(), now) && filter.query.matches(i.into(), now))
             .collect();
         items.sort_by_key(|i| (i.tier.is_none(), i.tier, Reverse(i.updated_at)));
         if let Some(limit) = filter.limit {
@@ -389,14 +390,6 @@ impl<'a> Api<'a> {
             })
         })
     }
-}
-
-fn keeps<T: PartialEq>(wanted: &[T], value: &T) -> bool {
-    wanted.is_empty() || wanted.contains(value)
-}
-
-fn keeps_repo(patterns: &[String], repo: &RepoName) -> bool {
-    patterns.is_empty() || patterns.iter().any(|p| owners::matches(p, &repo.0))
 }
 
 #[cfg(test)]
