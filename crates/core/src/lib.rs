@@ -6,6 +6,7 @@ pub mod adoption;
 pub mod api;
 pub mod config;
 pub mod domain;
+pub mod filter;
 pub mod forge;
 pub mod generate;
 pub mod owners;
