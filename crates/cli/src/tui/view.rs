@@ -18,6 +18,10 @@ Tab      switch between inbox and triage
 j k      move down and up (or the arrow keys)
 o        open the thread's link
 R        reload from the store
+/        edit the filter; Enter keeps, Esc clears
+S        cycle sort column
+I        invert sort direction
+Esc      clear the filter
 ?        this help
 q        quit
 
@@ -29,14 +33,20 @@ a        apply staged rows, after y
 Triage
 x        exclude the row, or include it again
 s        cycle the row's action: keep, read, done
-a        apply the batch as shown, after y
+a        apply visible batch rows, after y
 n p      next and previous batch; edits are dropped
 
 Any key closes this help.";
 
 pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
-    let [views, header, body, status] = Layout::vertical([
+    let filter_height = if app.filter_input.is_some() {
+        1 + u16::from(app.filter_error.is_some())
+    } else {
+        0
+    };
+    let [views, filter, header, body, status] = Layout::vertical([
         Constraint::Length(1),
+        Constraint::Length(filter_height),
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(1),
@@ -54,21 +64,47 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
         0 => "Triage".to_owned(),
         n => format!("Triage {}/{n}", app.batch + 1),
     };
-    frame.render_widget(
-        Line::from(vec![
-            tab(format!("Inbox {}", app.items.len()), View::Inbox),
-            tab(triage, View::Triage),
-            Span::raw("  ? help"),
-        ]),
-        views,
-    );
-    let status_text = if app.status.is_empty() {
+    let mut titles = vec![
+        tab(format!("Inbox {}", app.visible_items.len()), View::Inbox),
+        tab(triage, View::Triage),
+        Span::raw("  ? help"),
+    ];
+    if !app.filter_text.is_empty() {
+        titles.push(Span::raw(format!("  filter: {}", clean(&app.filter_text))));
+    }
+    frame.render_widget(Line::from(titles), views);
+    if let Some(input) = &app.filter_input {
+        let input = format!("/ {}", clean(input));
+        let [input_area, error_area] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(filter);
+        let scroll = input
+            .width()
+            .saturating_sub(input_area.width.saturating_sub(1) as usize);
+        let cursor = input.width().saturating_sub(scroll) as u16;
+        frame.render_widget(Paragraph::new(input).scroll((0, scroll as u16)), input_area);
+        if input_area.width > 0 && input_area.height > 0 {
+            frame.set_cursor_position((input_area.x + cursor, input_area.y));
+        }
+        if let Some(error) = &app.filter_error {
+            let mut style = Style::new().add_modifier(Modifier::BOLD);
+            if color {
+                style = style.fg(Color::LightRed);
+            }
+            frame.render_widget(
+                Line::styled(format!("error: {}", clean(error)), style),
+                error_area,
+            );
+        }
+    }
+    let status_text = if app.filter_input.is_some() {
+        "Enter keep  Esc clear  Backspace edit"
+    } else if app.status.is_empty() {
         match app.view {
             View::Inbox => {
-                "d stage done  r stage read  a apply  o open  Tab triage  R reload  ? help  q quit"
+                "d stage done  r stage read  a apply  / filter  S sort  I invert  Esc clear  ? help"
             }
             View::Triage => {
-                "x exclude  s action  a apply  n/p batches  o open  Tab inbox  ? help  q quit"
+                "x exclude  s action  a apply  n/p batches  / filter  S sort  I invert  Esc clear  ? help"
             }
         }
     } else {
@@ -87,7 +123,8 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
     }
     let (head, rows, selected, empty): (&[_], _, _, _) = match app.view {
         View::Inbox => {
-            let rows = app.items.iter().map(|i| {
+            let rows = app.visible_items.iter().map(|&index| {
+                let i = &app.items[index];
                 let mut cells = inbox::cells(i).to_vec();
                 let staged = app.staged_action(i);
                 cells.insert(1, staged.map_or("", |a| a.as_str()).into());
@@ -116,7 +153,11 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
                 ],
                 rows.collect::<Vec<_>>(),
                 app.item,
-                "Nothing needs you.",
+                if app.items.is_empty() {
+                    "Nothing needs you."
+                } else {
+                    "No matching inbox items."
+                },
             )
         }
         View::Triage => {
@@ -127,24 +168,31 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
                 );
             }
             let rows = app.batches.get(app.batch).map_or(&[][..], |b| &b.rows);
-            let rows = rows.iter().zip(&app.edits).map(|(r, e)| DisplayRow {
-                cells: triage::cells(r, e)
-                    .into_iter()
-                    .chain([
-                        r.state.map_or("", |state| state.as_str()).to_owned(),
-                        if r.unread { "*" } else { "-" }.to_owned(),
-                        age(now, r.updated_at),
-                        r.title.clone(),
-                    ])
-                    .collect(),
-                tier: Some(r.tier),
-                state: r.state,
-                unread: r.unread,
-                dimmed: e.excluded || e.action != r.action,
+            let displayed = app.visible_rows.iter().map(|&index| {
+                let r = &rows[index];
+                let e = &app.edits[index];
+                let mut cells = triage::cells(r, e).to_vec();
+                cells.insert(1, r.tier.as_str().into());
+                DisplayRow {
+                    cells: cells
+                        .into_iter()
+                        .chain([
+                            r.state.map_or("", |state| state.as_str()).to_owned(),
+                            if r.unread { "*" } else { "-" }.to_owned(),
+                            age(now, r.updated_at),
+                            r.title.clone(),
+                        ])
+                        .collect(),
+                    tier: Some(r.tier),
+                    state: r.state,
+                    unread: r.unread,
+                    dimmed: e.excluded || e.action != r.action,
+                }
             });
             (
                 &[
                     "action",
+                    "tier",
                     "repository",
                     "kind",
                     "reason",
@@ -153,9 +201,13 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
                     "age",
                     "title",
                 ],
-                rows.collect(),
+                displayed.collect(),
                 app.row,
-                "No pending proposals.",
+                if rows.is_empty() {
+                    "No pending proposals."
+                } else {
+                    "No matching proposals in this batch."
+                },
             )
         }
     };
@@ -163,8 +215,9 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
         frame.render_widget(Line::raw(empty), body);
         return;
     }
+    let head: Vec<_> = head.iter().map(|name| app.sort_header(name)).collect();
     frame.render_stateful_widget(
-        table(head, rows, color),
+        table(&head, rows, color),
         body,
         &mut TableState::default().with_selected(selected),
     );
@@ -180,7 +233,7 @@ struct DisplayRow {
 
 /// Columns as wide as their widest cell, the title taking the rest; every cell cleaned of
 /// control characters, since forge text must not drive the terminal.
-fn table(head: &[&str], mut rows: Vec<DisplayRow>, color: bool) -> Table<'static> {
+fn table(head: &[String], mut rows: Vec<DisplayRow>, color: bool) -> Table<'static> {
     for row in &mut rows {
         for cell in &mut row.cells {
             *cell = clean(cell);
@@ -229,7 +282,7 @@ fn table(head: &[&str], mut rows: Vec<DisplayRow>, color: bool) -> Table<'static
     });
     Table::new(rows, widths)
         .header(
-            Row::new(head.iter().map(|h| (*h).to_owned()))
+            Row::new(head.to_vec())
                 .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)),
         )
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED))
@@ -274,17 +327,17 @@ mod tests {
         );
         assert!(
             lines[2].starts_with(
-                "\"tier    stage  repository    kind         reason            state  *  age  title"
+                "\"tier↑   stage  repository    kind         reason            state  *  age↑  title"
             ),
             "{screen}"
         );
         assert!(
             lines[3].starts_with(
-                "\"notify  done   example/repo  PullRequest  review_requested         *  4h   Title 4"
+                "\"notify  done   example/repo  PullRequest  review_requested         *  4h    Title 4"
             ),
             "{screen}"
         );
-        assert!(lines[5].contains("2h   Title b"), "{screen}");
+        assert!(lines[5].contains("2h    Title b"), "{screen}");
     }
 
     #[test]
@@ -304,12 +357,24 @@ mod tests {
             lines[1].starts_with("\"rule bots (on-demand, done): when bot; 3 pending "),
             "{screen}"
         );
-        assert!(lines[2].starts_with("\"action  repository"), "{screen}");
-        assert!(lines[3].starts_with("\"x       example/repo"), "{screen}");
-        assert!(lines[4].starts_with("\"keep    example/repo"), "{screen}");
-        assert!(lines[5].starts_with("\"done    example/repo"), "{screen}");
         assert!(
-            lines[7].starts_with("\"apply 3 rows as shown? y applies"),
+            lines[2].starts_with("\"action  tier       repository"),
+            "{screen}"
+        );
+        assert!(
+            lines[3].starts_with("\"x       on-demand  example/repo"),
+            "{screen}"
+        );
+        assert!(
+            lines[4].starts_with("\"keep    on-demand  example/repo"),
+            "{screen}"
+        );
+        assert!(
+            lines[5].starts_with("\"done    on-demand  example/repo"),
+            "{screen}"
+        );
+        assert!(
+            lines[7].starts_with("\"apply 3 of 3 rows? y applies"),
             "{screen}"
         );
     }
@@ -328,7 +393,7 @@ mod tests {
             .unwrap();
         let screen = render(&f.app(None));
         assert!(
-            screen.contains("mention         *  1h   Evil[2Jtitle"),
+            screen.contains("mention         *  1h    Evil[2Jtitle"),
             "{screen}"
         );
         assert!(
@@ -398,6 +463,43 @@ mod tests {
                 .modifier
                 .intersects(Modifier::DIM | Modifier::BOLD)
         );
+    }
+
+    #[test]
+    fn draws_filtered_and_sorted_rows() {
+        let f = fixture();
+        let mut app = f.app(None);
+        app.set_filter("tier:notify").unwrap();
+        let screen = render(&app);
+        assert!(screen.contains("Inbox 1"));
+        assert!(screen.contains("filter: tier:notify"));
+        assert!(screen.contains("Title 4"));
+        assert!(!screen.contains("Title b"));
+
+        press(&mut app, KeyCode::Char('/'));
+        press(&mut app, KeyCode::Char('x'));
+        let screen = render(&app);
+        assert!(screen.contains("/ tier:notifyx"));
+        assert!(screen.contains("error:"));
+        assert!(screen.contains("Title 4"));
+        assert!(!screen.contains("Title b"));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('I'));
+        let screen = render(&app);
+        assert!(screen.contains("tier↓"));
+        assert!(screen.contains("age↓"));
+        assert!(screen.lines().nth(3).unwrap().contains("Title b"));
+
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Char('n'));
+        app.set_filter("no match").unwrap();
+        assert!(render(&app).contains("No matching proposals in this batch."));
+        app.set_filter("\"Title 2\"").unwrap();
+        press(&mut app, KeyCode::Char('a'));
+        let screen = render(&app);
+        assert!(screen.contains("Title 2"));
+        assert!(!screen.contains("Title 3"));
+        assert!(screen.contains("apply 1 of 3 rows?"));
     }
 
     #[test]

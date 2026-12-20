@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use pult_core::api::{Api, InboxFilter, ProposalFilter};
 use pult_core::config::{self, Config};
 use pult_core::domain::ConnectionId;
+use pult_core::filter::RowFilter;
 use pult_core::owners::OwnersFile;
 use pult_core::rules::Triage;
 use pult_core::store::Store;
@@ -19,7 +20,7 @@ use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyModifiers};
 
 use crate::cmd::inbox::TierFilter;
 use crate::forges::{self, Forges};
-use crate::{Global, term};
+use crate::{Global, UsageError, term};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -35,12 +36,18 @@ pub struct Args {
     /// Only threads of this connection (repeatable)
     #[arg(long, value_name = "ID")]
     pub connection: Vec<String>,
+    /// Filter expression, e.g. "tier:notify|digest repo:owner/* is:unread"
+    #[arg(long, default_value = "", value_name = "EXPRESSION")]
+    pub filter: String,
     /// At most this many inbox items, and rows per triage batch
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     pub limit: Option<u64>,
 }
 
 pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
+    args.filter
+        .parse::<RowFilter>()
+        .map_err(|error| UsageError(format!("invalid --filter: {error:#}")))?;
     if !term::interactive() {
         eprintln!("pult tui needs a terminal");
         return Ok(ExitCode::from(2));
@@ -62,6 +69,7 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     let names: Vec<String> = triage.rules.iter().map(|r| r.name.clone()).collect();
     let api = Api::new(&store, &names, &forges);
     let mut app = app::App::new(api, &triage, inbox, proposals)?;
+    app.set_filter(&args.filter)?;
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
     let result = event_loop(&mut terminal, &mut app);
     ratatui::restore();
@@ -76,9 +84,14 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut app::App) -> Re
         let Some(key) = event::read()?.as_key_press_event() else {
             continue;
         };
-        // Raw mode swallows the interrupt signal; Ctrl-C quits like `q`.
+        // Raw mode swallows Ctrl-C; clear the filter editor or quit through the usual confirmation.
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            app.key(KeyCode::Char('q'), &open)?;
+            let code = if app.filter_input.is_some() {
+                KeyCode::Esc
+            } else {
+                KeyCode::Char('q')
+            };
+            app.key(code, &open)?;
             continue;
         }
         // Ctrl-D and the like must not act as the bare letter: `d` marks a thread done.
@@ -115,6 +128,7 @@ fn filters(args: &Args, connections: Vec<ConnectionId>) -> (InboxFilter, Option<
         repos: args.repo.clone(),
         connections,
         limit,
+        query: RowFilter::default(),
     };
     (inbox, proposals)
 }
@@ -149,6 +163,7 @@ mod tests {
             tier: tier.iter().map(|t| t.parse().unwrap()).collect(),
             repo: vec!["octo-org/*".into()],
             connection: Vec::new(),
+            filter: String::new(),
             limit: Some(5),
         }
     }
@@ -169,6 +184,18 @@ mod tests {
         assert_eq!(proposals.limit, Some(5));
         assert!(filters(&args(&[]), Vec::new()).1.unwrap().tiers.is_empty());
         assert!(filters(&args(&["none"]), Vec::new()).1.is_none());
+    }
+
+    #[test]
+    fn invalid_startup_filter_is_a_usage_error() {
+        let mut args = args(&[]);
+        args.filter = "age<bogus".into();
+        let global = Global {
+            config_dir: None,
+            state_dir: None,
+        };
+        let error = run(&global, &args).unwrap_err();
+        assert!(error.is::<UsageError>());
     }
 
     #[test]

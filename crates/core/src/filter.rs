@@ -161,8 +161,15 @@ impl FromStr for RowFilter {
 
 fn parse_term(term: &str) -> Result<Term> {
     if !term.starts_with('"') {
-        if let Some((key, raw)) = term.split_once(':') {
-            let values = values(raw)?;
+        let mut quoted = false;
+        if let Some(colon) = term.find(|c| {
+            if c == '"' {
+                quoted = !quoted;
+            }
+            !quoted && c == ':'
+        }) {
+            let (key, raw) = term.split_at(colon);
+            let values = values(&raw[1..])?;
             let lower = || values.iter().map(|v| v.to_lowercase()).collect();
             return Ok(match key.to_ascii_lowercase().as_str() {
                 "tier" => Term::Tier(
@@ -345,13 +352,15 @@ mod tests {
             assert!(!matches(filter, r), "{filter}");
         }
         assert!(matches("", r));
-        assert!(matches(
-            r#""Fix: error""#,
-            FilterRow {
-                title: "Find fix: error",
-                ..r
-            }
-        ));
+        for filter in [r#""Fix: error""#, r#"missing|"fix: error""#] {
+            assert!(matches(
+                filter,
+                FilterRow {
+                    title: "Find fix: error",
+                    ..r
+                }
+            ));
+        }
         assert!(matches(
             "tier:none !state:open",
             FilterRow {

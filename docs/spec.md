@@ -567,7 +567,8 @@ Without a terminal, `pult inbox` prints the table without OSC 8 links, adds a UR
 ### 9.4 Flags
 
 `--tier <tier>` (repeatable; `none` selects threads no rule matched), `--repo <pattern>` (repeatable),
-`--connection <id>` (repeatable), `--limit <n>`, `--json` (§10.3; no prompt, no secret).
+`--connection <id>` (repeatable), `--filter <text>` (§11.1), `--limit <n>`, `--json` (§10.3; no prompt, no secret).
+The filter expression and flags narrow the list before `--limit`.
 
 ## 10 Output conventions
 
@@ -613,17 +614,47 @@ from the scheduler. Like `pult triage` it exits 2 without a terminal.
   counts by action and apply after a `y` confirmation, `o` open the link (`open` on macOS, `xdg-open` elsewhere).
   Staged actions belong to the thread versions shown. Switching views, reloading or quitting with staged actions
   asks for confirmation (`y` discards them, any other key cancels).
-- **Triage view:** one batch at a time (§8.1), header as in §8.2, with action, repository, kind, reason, PR state,
-  unread marker, age, title. Keys: `x` toggle exclusion of the current row, `s` cycle its action (`keep`, `read`, `done`),
-  `a` apply the batch after a `y` confirmation (§8.4), `n` next batch, `p` previous batch, `o` open the link. The view
-  keeps its snapshot until the batch is applied or left.
+- **Triage view:** one batch at a time (§8.1), header as in §8.2, with action, tier, repository, kind, reason,
+  PR state, unread marker, age, title. Keys: `x` toggle exclusion of the current row, `s` cycle its action
+  (`keep`, `read`, `done`), `a` apply the visible rows after a `y` confirmation (§8.4), `n` next batch, `p` previous
+  batch, `o` open the link. The view keeps its snapshot until the batch is applied or left.
 - **Common keys:** `Tab` switches views, `j`/`k` or arrows move, `R` reloads from the store, `?` help, `q` quits.
-  Filters are the command-line flags of §8.1 and §9.4, given to `pult tui`.
+  `/` edits the filter, `Esc` clears it, `S` cycles the sort column, `I` inverts the sort direction (§11.1).
 - Both views display PR state (`open`, `merged`, `closed`, empty without PR facts) and mark unread rows with `*`,
   read rows with `-`.
 - Rows use tier and PR state colours, bold for unread, dim for staged, edited or excluded, and reverse video for the
   selected row. A non-empty `NO_COLOR` disables colours. The status line shows key hints or action results (counts,
   failed writes). Decisions record origin `tui`.
+
+### 11.1 Interactive filter and sort
+
+`/` opens the filter line. The list narrows as valid terms are typed. An invalid expression shows an error on the
+line and leaves the last valid list in place. Enter keeps a valid expression, and Esc clears it. The active
+expression shows in the view title and applies to both views. `pult tui --filter '<text>'` starts with that
+expression. The command-line flags of §8.1 and §9.4 still constrain the snapshots, with `--tier`, `--repo` and
+`--connection` using the same predicates. `--limit` caps the matching inbox rows and splits triage batches.
+
+Example: `tier:notify|digest repo:octo-org/* is:unread state:open age<3d !release`.
+
+| Term | Matches |
+| --- | --- |
+| `word`, `"api server"` | Case-insensitive substring of title or repository. Quotes preserve spaces. |
+| `tier:`, `kind:`, `reason:`, `rule:` | Exact value, case-insensitive. `tier:none` matches an item with no tier. |
+| `repo:` | `owner/repo` or `owner/*`, as `--repo`. |
+| `connection:` | Exact connection id. |
+| `state:` | PR state `open`, `merged`, `closed`. |
+| `is:unread`, `is:read` | The unread flag. |
+| `age<2h`, `age>=1w` | Time since the update, compared with `<`, `<=`, `>` or `>=`. Units `s`, `m`, `h`, `d`, `w` combine, e.g. `1d12h`. |
+| `a\|b` | Either value within a term. |
+| `!term` | Negation. |
+
+Terms combine with AND. Age predicates use the current time when filtering or sorting the snapshot, or reloading it.
+`S` cycles tier, repository, kind, reason, state, age, title and the default order (§9.2 for inbox, newest first
+within a triage batch). `I` inverts the order. The column header marks the direction.
+
+Filtering and sorting preserve the thread versions and proposal edits. Triage `a` confirms “N of M rows” and
+applies only the visible rows of the current batch, in their displayed order. Inbox `a` confirms the counts of all
+staged actions, including stages currently hidden by the filter.
 
 ## 12 Adoption view (v1.1)
 
