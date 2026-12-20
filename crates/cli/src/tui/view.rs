@@ -231,7 +231,7 @@ struct DisplayRow {
     dimmed: bool,
 }
 
-/// Columns as wide as their widest cell, the title taking the rest; every cell cleaned of
+/// Columns as wide as their widest cell when space permits, reserving room for the title; cells cleaned of
 /// control characters, since forge text must not drive the terminal.
 fn table(head: &[String], mut rows: Vec<DisplayRow>, color: bool) -> Table<'static> {
     for row in &mut rows {
@@ -244,7 +244,7 @@ fn table(head: &[String], mut rows: Vec<DisplayRow>, color: bool) -> Table<'stat
             let widest = rows.iter().map(|r| r.cells[c].width()).max().unwrap_or(0);
             Constraint::Length(widest.max(head[c].width()) as u16)
         })
-        .chain([Constraint::Fill(1)])
+        .chain([Constraint::Min(10)])
         .collect();
     let state_col = head.iter().position(|h| h.starts_with("state"));
     let rows = rows.into_iter().map(|r| {
@@ -500,6 +500,20 @@ mod tests {
         assert!(screen.contains("Title 2"));
         assert!(!screen.contains("Title 3"));
         assert!(screen.contains("apply 1 of 3 rows?"));
+    }
+
+    #[test]
+    fn narrow_terminal_keeps_the_title_visible() {
+        let f = fixture();
+        let mut app = f.app(None);
+        app.items[0].repo.0 = "octo-org/a-long-repository-name".into();
+        app.items[0].state = Some(PullState::Merged);
+        let mut terminal = Terminal::new(TestBackend::new(80, 8)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &app, at(12), false))
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("Title 4"), "{screen}");
     }
 
     #[test]
