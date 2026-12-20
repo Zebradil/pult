@@ -5,9 +5,10 @@ enabled = true
 [risk]
 # release-please.yml: Conventional Commits drive the release PR, merging it tags vX.Y.Z.
 release_mode      = "release-please"
-# Nothing deploys from main; pult runs from a pinned commit on the work MacBook.
+# Main runs CI and updates the release PR; deployment requires a separate action.
 deploys_from_main = false
-# Skeleton only: the test suite does not exercise dependencies yet. Raise once integration tests exist.
+# CI builds, lints, audits and tests the Rust workspace. Scheduled and release workflows are not
+# exercised by pull request CI, so keep minor and major dependency updates under human review.
 test_confidence   = "low"
 criticality       = "low"
 
