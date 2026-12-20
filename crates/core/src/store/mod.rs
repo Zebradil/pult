@@ -14,7 +14,7 @@ use std::str::FromStr;
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use rusqlite::ToSql;
-use rusqlite::types::{ToSqlOutput, Type};
+use rusqlite::types::{Assign, Type};
 use rusqlite::{Connection, Row};
 use serde::{Deserialize, Serialize};
 
@@ -127,10 +127,10 @@ impl Store {
 struct Nanos(Timestamp);
 
 impl ToSql for Nanos {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        i64::try_from(self.0.as_nanosecond())
-            .map(ToSqlOutput::from)
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        let nanos = i64::try_from(self.0.as_nanosecond())
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        a.assign_int(nanos)
     }
 }
 
