@@ -21,8 +21,9 @@ R        reload from the store
 q        quit
 
 Inbox
-d        mark done
-r        mark read
+d        stage or unstage mark done
+r        stage or unstage mark read
+a        apply staged rows, after y
 
 Triage
 x        exclude the row, or include it again
@@ -65,16 +66,26 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
         frame.render_widget(Paragraph::new(HELP), body);
         return;
     }
-    let (head, rows, selected, empty) = match app.view {
+    let (head, rows, selected, empty): (&[_], _, _, _) = match app.view {
         View::Inbox => {
             let rows = app.items.iter().map(|i| {
-                inbox::cells(i)
+                let mut cells = inbox::cells(i).to_vec();
+                cells.insert(1, app.staged_action(i).map_or("", |a| a.as_str()).into());
+                cells
                     .into_iter()
                     .chain([age(now, i.updated_at), i.title.clone()])
                     .collect()
             });
             (
-                "tier",
+                &[
+                    "tier",
+                    "stage",
+                    "repository",
+                    "kind",
+                    "reason",
+                    "age",
+                    "title",
+                ],
                 rows.collect::<Vec<Vec<String>>>(),
                 app.item,
                 "Nothing needs you.",
@@ -91,7 +102,12 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
                     .chain([age(now, r.updated_at), r.title.clone()])
                     .collect()
             });
-            ("action", rows.collect(), app.row, "No pending proposals.")
+            (
+                &["action", "repository", "kind", "reason", "age", "title"],
+                rows.collect(),
+                app.row,
+                "No pending proposals.",
+            )
         }
     };
     if rows.is_empty() {
@@ -99,7 +115,7 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
         return;
     }
     frame.render_stateful_widget(
-        table([head, "repository", "kind", "reason", "age", "title"], rows),
+        table(head, rows),
         body,
         &mut TableState::default().with_selected(selected),
     );
@@ -107,12 +123,12 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
 
 /// Columns as wide as their widest cell, the title taking the rest; every cell cleaned of
 /// control characters, since forge text must not drive the terminal.
-fn table(head: [&'static str; 6], rows: Vec<Vec<String>>) -> Table<'static> {
+fn table(head: &[&'static str], rows: Vec<Vec<String>>) -> Table<'static> {
     let rows: Vec<Vec<String>> = rows
         .into_iter()
         .map(|r| r.iter().map(|c| clean(c)).collect())
         .collect();
-    let widths: Vec<_> = (0..5)
+    let widths: Vec<_> = (0..head.len() - 1)
         .map(|c| {
             let widest = rows.iter().map(|r| r[c].width()).max().unwrap_or(0);
             Constraint::Length(widest.max(head[c].len()) as u16)
@@ -120,7 +136,7 @@ fn table(head: [&'static str; 6], rows: Vec<Vec<String>>) -> Table<'static> {
         .chain([Constraint::Fill(1)])
         .collect();
     Table::new(rows.into_iter().map(Row::new), widths)
-        .header(Row::new(head).style(Style::new().add_modifier(Modifier::BOLD)))
+        .header(Row::new(head.iter().copied()).style(Style::new().add_modifier(Modifier::BOLD)))
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED))
         .column_spacing(2)
 }
@@ -149,7 +165,8 @@ mod tests {
     #[test]
     fn draws_the_inbox() {
         let f = fixture();
-        let app = f.app(None);
+        let mut app = f.app(None);
+        press(&mut app, KeyCode::Char('d'));
         let screen = render(&app);
         let lines: Vec<&str> = screen.lines().collect();
         assert!(
@@ -157,13 +174,15 @@ mod tests {
             "{screen}"
         );
         assert!(
-            lines[2]
-                .starts_with("\"tier    repository    kind         reason            age  title"),
+            lines[2].starts_with(
+                "\"tier    stage  repository    kind         reason            age  title"
+            ),
             "{screen}"
         );
         assert!(
-            lines[3]
-                .starts_with("\"notify  example/repo  PullRequest  review_requested  4h   Title 4"),
+            lines[3].starts_with(
+                "\"notify  done   example/repo  PullRequest  review_requested  4h   Title 4"
+            ),
             "{screen}"
         );
         assert!(lines[5].contains("2h   Title b"), "{screen}");

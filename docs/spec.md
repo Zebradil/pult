@@ -601,8 +601,11 @@ Time since `updated_at`, largest unit only: `45s`, `12m`, `3h`, `5d`, `7w`.
 the same command/query API as the prompts. It reads the store and never polls the forge: `pult sync` keeps running
 from the scheduler. Like `pult triage` it exits 2 without a terminal.
 
-- **Inbox view:** attention items (§9.1) in §9.2 order, with tier, repository, kind, reason, age, title. Keys: `d`
-  mark done, `r` mark read, `o` open the link (`open` on macOS, `xdg-open` elsewhere).
+- **Inbox view:** attention items (§9.1) in §9.2 order, with tier, staged action, repository, kind, reason, age,
+  title. Keys: `d` toggle mark done, `r` toggle mark read, `a` show the staged counts by action and apply after a
+  `y` confirmation, `o` open the link (`open` on macOS, `xdg-open` elsewhere). Staged actions belong to the thread
+  versions shown. Switching views, reloading or quitting with staged actions asks for confirmation (`y` discards
+  them, any other key cancels).
 - **Triage view:** one batch at a time (§8.1), header as in §8.2. Keys: `x` toggle exclusion of the current row, `s`
   cycle its action (`keep`, `read`, `done`), `a` apply the batch after a `y` confirmation (§8.4), `n` next batch,
   `p` previous batch, `o` open the link. The view keeps its snapshot until the batch is applied or left.

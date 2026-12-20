@@ -19,8 +19,9 @@ Spec §11 lists the TUI's views and keys but leaves open when the triage snapsho
   from the batches of the last reload. Both drop unapplied edits. After `a`, both views are read again from the
   store and the same batch position shows what follows: the next batch, or the
   rows whose write failed.
-- **Keys:** inbox `d` and `r` act on the selected row only (no multiple selection). `s` also un-excludes the row,
-  as in §8.3. `o` opens only `http://` and `https://` links. `Ctrl-C` quits like `q`.
+- **Keys:** inbox `d` and `r` toggle the selected row's staged action; `a` applies the stages after `y`. Leaving
+  the inbox, quitting or reloading with stages requires confirmation to discard them. `s` also un-excludes the
+  row, as in §8.3. `o` opens only `http://` and `https://` links. `Ctrl-C` quits like `q`.
 - **Status line:** the outcome counts of `pult triage` (`applied`, `overridden`, `excluded`, `skipped`, `stale`,
   `failed`), then each failed row with its error.
 - **Event loop:** a blocking read of the next key, not a poll with a timeout as ADR 0005 sketched: nothing on

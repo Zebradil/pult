@@ -4,7 +4,7 @@
 use anyhow::Result;
 use pult_core::api::{
     Api, AttentionItem, Batch, BatchSnapshot, InboxFilter, Origin, Outcome, ProposalFilter,
-    SnapshotRow,
+    SnapshotRow, ThreadVersion,
 };
 use pult_core::domain::Action;
 use pult_core::rules::Triage;
@@ -28,6 +28,7 @@ pub struct App<'a> {
     pub items: Vec<AttentionItem>,
     /// The selected inbox row.
     pub item: usize,
+    staged: Vec<(ThreadVersion, Action)>,
     pub batches: Vec<Batch>,
     /// The batch shown.
     pub batch: usize,
@@ -37,6 +38,8 @@ pub struct App<'a> {
     pub row: usize,
     /// `a` was pressed; `y` applies, any other key cancels.
     pub confirm: bool,
+    /// A navigation key waiting for confirmation to discard staged inbox actions.
+    discard: Option<KeyCode>,
     pub help: bool,
     pub status: String,
     pub quit: bool,
@@ -57,11 +60,13 @@ impl<'a> App<'a> {
             view: View::Inbox,
             items: Vec::new(),
             item: 0,
+            staged: Vec::new(),
             batches: Vec::new(),
             batch: 0,
             edits: Vec::new(),
             row: 0,
             confirm: false,
+            discard: None,
             help: false,
             status: String::new(),
             quit: false,
@@ -109,16 +114,37 @@ impl<'a> App<'a> {
             self.help = false;
             return Ok(());
         }
+        let key = if let Some(discard) = self.discard.take() {
+            if key != KeyCode::Char('y') {
+                self.status = "kept staged actions".into();
+                return Ok(());
+            }
+            self.staged.clear();
+            discard
+        } else {
+            key
+        };
         if self.confirm {
             self.confirm = false;
             if key == KeyCode::Char('y') {
-                self.apply()?;
+                match self.view {
+                    View::Inbox => self.apply_inbox()?,
+                    View::Triage => self.apply()?,
+                }
             } else {
                 self.status = "not applied".into();
             }
             return Ok(());
         }
         self.status.clear();
+        if !self.staged.is_empty() && matches!(key, KeyCode::Tab | KeyCode::Char('q' | 'R')) {
+            self.discard = Some(key);
+            self.status = format!(
+                "discard {} staged rows? y discards, any other key cancels",
+                self.staged.len()
+            );
+            return Ok(());
+        }
         match (self.view, key) {
             (_, KeyCode::Char('q')) => self.quit = true,
             (_, KeyCode::Char('?')) => self.help = true,
@@ -131,8 +157,19 @@ impl<'a> App<'a> {
             (_, KeyCode::Char('j') | KeyCode::Down) => self.step(1),
             (_, KeyCode::Char('k') | KeyCode::Up) => self.step(-1),
             (_, KeyCode::Char('o')) => self.open(open),
-            (View::Inbox, KeyCode::Char('d')) => self.act(Action::Done)?,
-            (View::Inbox, KeyCode::Char('r')) => self.act(Action::Read)?,
+            (View::Inbox, KeyCode::Char('d')) => self.stage(Action::Done),
+            (View::Inbox, KeyCode::Char('r')) => self.stage(Action::Read),
+            (View::Inbox, KeyCode::Char('a')) if !self.staged.is_empty() => {
+                let done = self
+                    .staged
+                    .iter()
+                    .filter(|(_, a)| *a == Action::Done)
+                    .count();
+                let read = self.staged.len() - done;
+                self.confirm = true;
+                self.status =
+                    format!("apply {done} done, {read} read? y applies, any other key cancels");
+            }
             (View::Triage, KeyCode::Char('x')) => {
                 if let Some(e) = self.edits.get_mut(self.row) {
                     e.excluded = !e.excluded;
@@ -199,13 +236,38 @@ impl<'a> App<'a> {
         }
     }
 
-    fn act(&mut self, action: Action) -> Result<()> {
+    pub fn staged_action(&self, item: &AttentionItem) -> Option<Action> {
+        let version = item.version();
+        self.staged
+            .iter()
+            .find(|(v, _)| *v == version)
+            .map(|(_, a)| *a)
+    }
+
+    fn stage(&mut self, action: Action) {
         let Some(item) = self.items.get(self.item) else {
-            return Ok(());
+            return;
         };
-        let report = self.api.act(&[item.version()], action, Origin::Tui)?;
-        let outcomes: Vec<_> = report.rows.into_iter().map(|(_, o)| o).collect();
-        self.status = format!("{}: {}", action.as_str(), summary(&outcomes));
+        let version = item.version();
+        match self.staged.iter().position(|(v, _)| *v == version) {
+            Some(i) if self.staged[i].1 == action => {
+                self.staged.remove(i);
+            }
+            Some(i) => self.staged[i].1 = action,
+            None => self.staged.push((version, action)),
+        }
+    }
+
+    fn apply_inbox(&mut self) -> Result<()> {
+        let mut outcomes = Vec::new();
+        for (version, action) in &self.staged {
+            let report = self
+                .api
+                .act(std::slice::from_ref(version), *action, Origin::Tui)?;
+            outcomes.extend(report.rows.into_iter().map(|(_, o)| o));
+        }
+        self.staged.clear();
+        self.status = summary(&outcomes);
         // The triage snapshot stays: a row this decided is skipped when the batch is applied.
         self.reload_items()
     }
@@ -357,23 +419,69 @@ tier = "on-demand"
     }
 
     #[test]
-    fn inbox_marks_the_selected_item_and_rereads() {
+    fn inbox_stages_and_applies_after_confirmation() {
         let f = fixture();
         let mut app = f.app(None);
         assert_eq!(ids(&app), ["4", "a", "b"]);
         press(&mut app, "jd");
-        assert_eq!(f.forge.writes(), [done("a")]);
-        assert!(
-            app.status.starts_with("done: applied 1, overridden 0"),
-            "{}",
-            app.status
+        assert_eq!(app.staged_action(&app.items[1]), Some(Action::Done));
+        press(&mut app, "d");
+        assert_eq!(app.staged_action(&app.items[1]), None);
+        press(&mut app, "rdrdjr");
+        assert_eq!(app.staged_action(&app.items[1]), Some(Action::Done));
+        assert_eq!(app.staged_action(&app.items[2]), Some(Action::Read));
+        press(&mut app, "an");
+        assert!(f.forge.writes().is_empty());
+        assert_eq!(ids(&app), ["4", "a", "b"]);
+        press(&mut app, "a");
+        assert!(app.status.starts_with("apply 1 done, 1 read?"));
+        assert!(f.forge.writes().is_empty());
+        press(&mut app, "y");
+        assert_eq!(
+            f.forge.writes(),
+            [done("a"), Call::MarkRead(ThreadId("b".into()))]
         );
-        assert_eq!(ids(&app), ["4", "b"]);
-        assert_eq!(app.item, 1);
-        press(&mut app, "r");
-        assert_eq!(f.forge.writes()[1], Call::MarkRead(ThreadId("b".into())));
+        assert!(app.status.starts_with("applied 2, overridden 0"));
         assert_eq!(ids(&app), ["4"]);
         assert_eq!(app.item, 0, "the cursor follows the shrinking list");
+        assert!(app.staged.is_empty());
+    }
+
+    #[test]
+    fn leaving_inbox_with_staged_rows_requires_confirmation() {
+        let f = fixture();
+        let mut app = f.app(None);
+        press(&mut app, "dq");
+        assert!(!app.quit);
+        assert!(app.status.starts_with("discard 1 staged rows?"));
+        press(&mut app, "n");
+        assert_eq!(app.staged_action(&app.items[0]), Some(Action::Done));
+        press(&mut app, "R");
+        assert!(app.status.starts_with("discard 1 staged rows?"));
+        press(&mut app, "n	");
+        assert_eq!(app.view, View::Inbox);
+        press(&mut app, "y");
+        assert_eq!(app.view, View::Triage);
+        assert!(app.staged.is_empty());
+        press(&mut app, "	rRy");
+        assert!(app.staged.is_empty());
+        assert_eq!(app.status, "reloaded");
+        press(&mut app, "dqy");
+        assert!(app.quit);
+        assert!(f.forge.writes().is_empty());
+    }
+
+    #[test]
+    fn staged_actions_skip_newer_thread_versions() {
+        let f = fixture();
+        let mut app = f.app(None);
+        press(&mut app, "jd");
+        f.seed("a", 12, None);
+        press(&mut app, "ay");
+        assert!(f.forge.writes().is_empty());
+        assert!(app.status.contains("skipped 1"));
+        assert_eq!(ids(&app), ["4", "a", "b"]);
+        assert!(app.staged.is_empty());
     }
 
     #[test]
@@ -443,7 +551,7 @@ tier = "on-demand"
         press(&mut app, "n");
         assert!(!app.edits[0].excluded);
         // Inbox actions and Tab keep the snapshot.
-        press(&mut app, "x\td\t");
+        press(&mut app, "x\tday\t");
         assert!(app.edits[0].excluded);
         press(&mut app, "R");
         assert!(!app.edits[0].excluded, "reload takes a fresh snapshot");

@@ -77,7 +77,8 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut app::App) -> Re
         };
         // Raw mode swallows the interrupt signal; Ctrl-C quits like `q`.
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            break;
+            app.key(KeyCode::Char('q'), &open)?;
+            continue;
         }
         // Ctrl-D and the like must not act as the bare letter: `d` marks a thread done.
         let Some(code) = plain(key) else {
