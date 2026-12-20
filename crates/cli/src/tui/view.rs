@@ -1,11 +1,12 @@
 //! Drawing `pult tui` (spec §11): a view line, the triage header, the table, the status line.
 
 use jiff::Timestamp;
+use pult_core::domain::{PullState, Tier};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 use unicode_width::UnicodeWidthStr;
 
 use super::app::{App, View};
@@ -33,7 +34,7 @@ n p      next and previous batch; edits are dropped
 
 Any key closes this help.";
 
-pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
+pub fn draw(frame: &mut Frame, app: &App, now: Timestamp, color: bool) {
     let [views, header, body, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -61,7 +62,25 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
         ]),
         views,
     );
-    frame.render_widget(Line::raw(clean(&app.status)), status);
+    let status_text = if app.status.is_empty() {
+        match app.view {
+            View::Inbox => {
+                "d stage done  r stage read  a apply  o open  Tab triage  R reload  ? help  q quit"
+            }
+            View::Triage => {
+                "x exclude  s action  a apply  n/p batches  o open  Tab inbox  ? help  q quit"
+            }
+        }
+    } else {
+        &app.status
+    };
+    frame.render_widget(
+        Line::styled(
+            clean(status_text),
+            Style::new().add_modifier(Modifier::REVERSED),
+        ),
+        status,
+    );
     if app.help {
         frame.render_widget(Paragraph::new(HELP), body);
         return;
@@ -70,11 +89,18 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
         View::Inbox => {
             let rows = app.items.iter().map(|i| {
                 let mut cells = inbox::cells(i).to_vec();
-                cells.insert(1, app.staged_action(i).map_or("", |a| a.as_str()).into());
-                cells
-                    .into_iter()
-                    .chain([age(now, i.updated_at), i.title.clone()])
-                    .collect()
+                let staged = app.staged_action(i);
+                cells.insert(1, staged.map_or("", |a| a.as_str()).into());
+                DisplayRow {
+                    cells: cells
+                        .into_iter()
+                        .chain([age(now, i.updated_at), i.title.clone()])
+                        .collect(),
+                    tier: i.tier,
+                    state: i.state,
+                    unread: i.unread,
+                    dimmed: staged.is_some(),
+                }
             });
             (
                 &[
@@ -88,18 +114,21 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
                     "age",
                     "title",
                 ],
-                rows.collect::<Vec<Vec<String>>>(),
+                rows.collect::<Vec<_>>(),
                 app.item,
                 "Nothing needs you.",
             )
         }
         View::Triage => {
             if let Some(h) = app.header() {
-                frame.render_widget(Line::raw(clean(&h)), header);
+                frame.render_widget(
+                    Line::styled(clean(&h), Style::new().add_modifier(Modifier::BOLD)),
+                    header,
+                );
             }
             let rows = app.batches.get(app.batch).map_or(&[][..], |b| &b.rows);
-            let rows = rows.iter().zip(&app.edits).map(|(r, e)| {
-                triage::cells(r, e)
+            let rows = rows.iter().zip(&app.edits).map(|(r, e)| DisplayRow {
+                cells: triage::cells(r, e)
                     .into_iter()
                     .chain([
                         r.state.map_or("", |state| state.as_str()).to_owned(),
@@ -107,7 +136,11 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
                         age(now, r.updated_at),
                         r.title.clone(),
                     ])
-                    .collect()
+                    .collect(),
+                tier: Some(r.tier),
+                state: r.state,
+                unread: r.unread,
+                dimmed: e.excluded || e.action != r.action,
             });
             (
                 &[
@@ -131,28 +164,74 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
         return;
     }
     frame.render_stateful_widget(
-        table(head, rows),
+        table(head, rows, color),
         body,
         &mut TableState::default().with_selected(selected),
     );
 }
 
+struct DisplayRow {
+    cells: Vec<String>,
+    tier: Option<Tier>,
+    state: Option<PullState>,
+    unread: bool,
+    dimmed: bool,
+}
+
 /// Columns as wide as their widest cell, the title taking the rest; every cell cleaned of
 /// control characters, since forge text must not drive the terminal.
-fn table(head: &[&'static str], rows: Vec<Vec<String>>) -> Table<'static> {
-    let rows: Vec<Vec<String>> = rows
-        .into_iter()
-        .map(|r| r.iter().map(|c| clean(c)).collect())
-        .collect();
+fn table(head: &[&str], mut rows: Vec<DisplayRow>, color: bool) -> Table<'static> {
+    for row in &mut rows {
+        for cell in &mut row.cells {
+            *cell = clean(cell);
+        }
+    }
     let widths: Vec<_> = (0..head.len() - 1)
         .map(|c| {
-            let widest = rows.iter().map(|r| r[c].width()).max().unwrap_or(0);
-            Constraint::Length(widest.max(head[c].len()) as u16)
+            let widest = rows.iter().map(|r| r.cells[c].width()).max().unwrap_or(0);
+            Constraint::Length(widest.max(head[c].width()) as u16)
         })
         .chain([Constraint::Fill(1)])
         .collect();
-    Table::new(rows.into_iter().map(Row::new), widths)
-        .header(Row::new(head.iter().copied()).style(Style::new().add_modifier(Modifier::BOLD)))
+    let state_col = head.iter().position(|h| h.starts_with("state"));
+    let rows = rows.into_iter().map(|r| {
+        let mut style = Style::new();
+        if color {
+            style = style.fg(match r.tier {
+                Some(Tier::Notify) => Color::LightRed,
+                Some(Tier::Digest) => Color::Yellow,
+                Some(Tier::List) => Color::Cyan,
+                Some(Tier::OnDemand) => Color::Blue,
+                Some(Tier::Clear) => Color::DarkGray,
+                None => Color::Reset,
+            });
+        }
+        if r.unread {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        if r.dimmed {
+            style = style.add_modifier(Modifier::DIM);
+        }
+        let cells = r.cells.into_iter().enumerate().map(|(i, text)| {
+            let cell = Cell::from(text);
+            if color && Some(i) == state_col {
+                cell.style(Style::new().fg(match r.state {
+                    Some(PullState::Open) => Color::Green,
+                    Some(PullState::Merged) => Color::Magenta,
+                    Some(PullState::Closed) => Color::Red,
+                    None => Color::Reset,
+                }))
+            } else {
+                cell
+            }
+        });
+        Row::new(cells).style(style)
+    });
+    Table::new(rows, widths)
+        .header(
+            Row::new(head.iter().map(|h| (*h).to_owned()))
+                .style(Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)),
+        )
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED))
         .column_spacing(2)
 }
@@ -168,10 +247,14 @@ mod tests {
     use super::super::app::tests::{Fixture, at, fixture};
     use super::*;
 
-    fn render(app: &App) -> String {
+    fn render_backend(app: &App, color: bool) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(100, 8)).unwrap();
-        terminal.draw(|f| draw(f, app, at(12))).unwrap();
-        terminal.backend().to_string()
+        terminal.draw(|f| draw(f, app, at(12), color)).unwrap();
+        terminal.backend().clone()
+    }
+
+    fn render(app: &App) -> String {
+        render_backend(app, false).to_string()
     }
 
     fn press(app: &mut App, key: KeyCode) {
@@ -251,6 +334,69 @@ mod tests {
         assert!(
             !screen.contains(['\x1b', '\x07', '\r', '\u{202E}']),
             "{screen:?}"
+        );
+    }
+
+    #[test]
+    fn styles_rows_and_respects_monochrome() {
+        let f = fixture();
+        let mut app = f.app(None);
+        app.items[0].state = Some(PullState::Merged);
+        app.items[1].tier = Some(Tier::Clear);
+        let screen = render_backend(&app, true);
+        let buffer = screen.buffer();
+        let state_x = screen
+            .to_string()
+            .lines()
+            .nth(3)
+            .unwrap()
+            .find("merged")
+            .unwrap() as u16
+            - 1;
+        assert_eq!(buffer[(0, 3)].fg, Color::LightRed);
+        assert!(
+            buffer[(0, 3)]
+                .modifier
+                .contains(Modifier::BOLD | Modifier::REVERSED)
+        );
+        assert_eq!(buffer[(state_x, 3)].fg, Color::Magenta);
+        assert_eq!(buffer[(0, 4)].fg, Color::DarkGray);
+        assert!(buffer[(0, 2)].modifier.contains(Modifier::UNDERLINED));
+        assert!(buffer[(0, 7)].modifier.contains(Modifier::REVERSED));
+        assert!(screen.to_string().contains("d stage done  r stage read"));
+        press(&mut app, KeyCode::Char('d'));
+        let staged = render_backend(&app, true);
+        assert!(staged.buffer()[(0, 3)].modifier.contains(Modifier::DIM));
+        press(&mut app, KeyCode::Char('d'));
+
+        let screen = render_backend(&app, false);
+        assert!(
+            screen
+                .buffer()
+                .content()
+                .iter()
+                .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset)
+        );
+        assert!(
+            screen.buffer()[(0, 3)]
+                .modifier
+                .contains(Modifier::REVERSED)
+        );
+
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Char('x'));
+        app.batches[app.batch].rows[2].unread = false;
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('s'));
+        let screen = render_backend(&app, true);
+        let buffer = screen.buffer();
+        assert!(buffer[(0, 3)].modifier.contains(Modifier::DIM));
+        assert!(buffer[(0, 4)].modifier.contains(Modifier::DIM));
+        assert!(
+            !buffer[(0, 5)]
+                .modifier
+                .intersects(Modifier::DIM | Modifier::BOLD)
         );
     }
 

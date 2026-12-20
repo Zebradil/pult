@@ -70,8 +70,9 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
 }
 
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut app::App) -> Result<()> {
+    let color = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
     while !app.quit {
-        terminal.draw(|f| view::draw(f, app, Timestamp::now()))?;
+        terminal.draw(|f| view::draw(f, app, Timestamp::now(), color))?;
         let Some(key) = event::read()?.as_key_press_event() else {
             continue;
         };

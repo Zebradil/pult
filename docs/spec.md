@@ -615,7 +615,9 @@ from the scheduler. Like `pult triage` it exits 2 without a terminal.
   Filters are the command-line flags of §8.1 and §9.4, given to `pult tui`.
 - Both views display PR state (`open`, `merged`, `closed`, empty without PR facts) and mark unread rows with `*`,
   read rows with `-`.
-- Results of actions (counts, failed writes) show in a status line. Decisions record origin `tui`.
+- Rows use tier and PR state colours, bold for unread, dim for staged, edited or excluded, and reverse video for the
+  selected row. A non-empty `NO_COLOR` disables colours. The status line shows key hints or action results (counts,
+  failed writes). Decisions record origin `tui`.
 
 ## 12 Adoption view (v1.1)
 
