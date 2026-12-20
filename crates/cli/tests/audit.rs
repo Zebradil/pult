@@ -17,9 +17,10 @@ fn lists_successful_and_failed_writes_after_pruning() {
     let forge = FakeForge::default();
     let api = Api::new(&store, &[], &forge);
     let connection = ConnectionId("github".into());
+    let long_title = "long title ".repeat(20);
     for id in ["1", "2"] {
         let mut t = thread(id);
-        t.title = format!("Title {id}\x1b[2J");
+        t.title = format!("Title {id}\x1b[2J {long_title}end");
         store.upsert_thread(&connection, &t).unwrap();
         if id == "2" {
             forge.fail(
@@ -66,6 +67,7 @@ fn lists_successful_and_failed_writes_after_pruning() {
     };
     let text = pult(&[]);
     assert!(text.contains("Title 1") && text.contains("boom"));
+    assert!(text.contains(&format!("{long_title}end")));
     assert!(!text.contains('\x1b'));
     let rows: Vec<Value> = serde_json::from_str(&pult(&["--json"])).unwrap();
     assert_eq!(rows.len(), 2);

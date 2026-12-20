@@ -59,7 +59,11 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
             ],
             &rows,
             None,
-            term::width(),
+            if term::interactive() {
+                term::width()
+            } else {
+                usize::MAX
+            },
         );
         out.write_all(table.as_bytes())?;
     }
