@@ -95,10 +95,10 @@ fn prints_the_table_with_urls_and_exits_without_a_terminal() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout,
-        "#  tier    repo          kind         reason            age  url                                      title\n\
-         1  notify  octo-org/api  PullRequest  review_requested  5h   https://github.com/octo-org/api/pull/11  Title 11\n\
-         2  digest  example/repo  PullRequest  review_requested  3h   https://github.com/example/repo/pull/12  Title 12\n\
-         3  -       example/repo  PullRequest  review_requested  2h   https://github.com/example/repo/pull/10  Title 10\n"
+        "#  tier    repo          kind         reason            state  *  age  url                                      title\n\
+         1  notify  octo-org/api  PullRequest  review_requested         *  5h   https://github.com/octo-org/api/pull/11  Title 11\n\
+         2  digest  example/repo  PullRequest  review_requested         *  3h   https://github.com/example/repo/pull/12  Title 12\n\
+         3  -       example/repo  PullRequest  review_requested         *  2h   https://github.com/example/repo/pull/10  Title 10\n"
     );
 }
 
@@ -151,9 +151,11 @@ fn json_lists_attention_items_in_order() {
             "reason",
             "repo",
             "rule",
+            "state",
             "thread_id",
             "tier",
             "title",
+            "unread",
             "updated_at",
             "url"
         ]
@@ -162,6 +164,8 @@ fn json_lists_attention_items_in_order() {
     assert_eq!(first["thread_id"], "11");
     assert_eq!(first["repo"], "octo-org/api");
     assert_eq!(first["kind"], "PullRequest");
+    assert!(first["state"].is_null());
+    assert_eq!(first["unread"], true);
     assert_eq!(first["tier"], "notify");
     assert_eq!(first["rule"], "rule-notify");
     assert_eq!(first["url"], "https://github.com/octo-org/api/pull/11");

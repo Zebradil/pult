@@ -925,7 +925,8 @@ mod tests {
         let item = &api.attention(&InboxFilter::default()).unwrap()[0];
         let json = serde_json::to_value(item).unwrap();
         assert_eq!(json["rule"], "mention");
-        assert!(json.get("unread").is_none());
+        assert_eq!(json["unread"], true);
+        assert!(json["state"].is_null());
     }
 
     /// A forge whose writes run a hook first; the API calls nothing else.

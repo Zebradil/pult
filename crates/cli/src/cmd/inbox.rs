@@ -171,13 +171,15 @@ fn command(line: &str, rows: usize) -> Result<Command> {
     }
 }
 
-/// The tier, repository, kind and reason cells of an inbox row, shared with the TUI.
-pub(crate) fn cells(item: &AttentionItem) -> [String; 4] {
+/// The inbox row cells shared with the TUI.
+pub(crate) fn cells(item: &AttentionItem) -> [String; 6] {
     [
         item.tier.map_or("-", Tier::as_str).to_owned(),
         item.repo.0.clone(),
         item.kind.as_str().to_owned(),
         item.reason.clone(),
+        item.state.map_or("", |state| state.as_str()).to_owned(),
+        if item.unread { "*" } else { "-" }.to_owned(),
     ]
 }
 
@@ -201,7 +203,7 @@ fn listing(items: &[AttentionItem], now: Timestamp, width: Option<usize>) -> Str
             row
         })
         .collect();
-    let header = ["#", "tier", "repo", "kind", "reason", "age"];
+    let header = ["#", "tier", "repo", "kind", "reason", "state", "*", "age"];
     match width {
         Some(width) => {
             let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
@@ -314,11 +316,11 @@ mod tests {
         let text = run_prompt(&store, &fake, "q\n");
         assert_eq!(
             text,
-            "#  tier    repo          kind         reason            age  title\n\
-             1  notify  example/repo  PullRequest  review_requested  3h   Title notify-new\n\
-             2  notify  example/repo  PullRequest  review_requested  4h   Title notify-old\n\
-             3  digest  example/repo  PullRequest  review_requested  2h   Title digest\n\
-             4  -       example/repo  PullRequest  review_requested  1h   Title none-new\n\
+            "#  tier    repo          kind         reason            state  *  age  title\n\
+             1  notify  example/repo  PullRequest  review_requested         *  3h   Title notify-new\n\
+             2  notify  example/repo  PullRequest  review_requested         *  4h   Title notify-old\n\
+             3  digest  example/repo  PullRequest  review_requested         *  2h   Title digest\n\
+             4  -       example/repo  PullRequest  review_requested         *  1h   Title none-new\n\
              > "
         );
         assert!(fake.calls().is_empty());
@@ -352,7 +354,7 @@ mod tests {
         assert!(text.contains("> 2: marked read  Title d\n#"), "{text}");
         assert!(
             text.ends_with(
-                "1  notify  example/repo  PullRequest  review_requested  2h   Title b\n> "
+                "1  notify  example/repo  PullRequest  review_requested         *  2h   Title b\n> "
             ),
             "{text}"
         );
@@ -408,7 +410,9 @@ mod tests {
         );
         // Relisted with b's new version.
         assert!(
-            text.contains("1  -     example/repo  PullRequest  review_requested  0s   Title b"),
+            text.contains(
+                "1  -     example/repo  PullRequest  review_requested         *  0s   Title b"
+            ),
             "{text}"
         );
     }
@@ -480,6 +484,8 @@ mod tests {
             thread_id: ThreadId("a".into()),
             repo: RepoName("example/repo".into()),
             kind: thread("a").kind,
+            state: Some(pult_core::domain::PullState::Merged),
+            unread: true,
             reason: "mention".into(),
             title: title.clone(),
             url: "https://github.com/example/repo/pull/1".into(),
@@ -491,8 +497,8 @@ mod tests {
         assert_eq!(
             listing(&[item], noon(), None),
             format!(
-                "#  tier  repo          kind         reason   age  url                                     title\n\
-                 1  list  example/repo  PullRequest  mention  1h   https://github.com/example/repo/pull/1  {}\n",
+                "#  tier  repo          kind         reason   state   *  age  url                                     title\n\
+                 1  list  example/repo  PullRequest  mention  merged  *  1h   https://github.com/example/repo/pull/1  {}\n",
                 title.trim_end()
             )
         );

@@ -542,7 +542,8 @@ By tier (`notify`, `digest`, `list`, `on-demand`, `clear`, then none), then by `
 
 ### 9.3 Listing and commands
 
-`pult inbox` prints a numbered table: `#`, tier, repository, kind, reason, age, title as an OSC 8 link (§6.6). When
+`pult inbox` prints a numbered table: `#`, tier, repository, kind, reason, PR state, unread marker (`*` unread,
+`-` read), age, title as an OSC 8 link (§6.6). The state is empty when there are no pull request facts. When
 stdin and stdout are terminals, a prompt follows:
 
 | Command | Effect |
@@ -582,9 +583,9 @@ outside the table makes the whole command an error.
 added later but not renamed.
 
 - `pult triage --json`: one object per pending proposal, in batch order: `proposal_id`, `connection`, `thread_id`,
-  `repo`, `kind`, `reason`, `title`, `url`, `unread`, `updated_at`, `rule`, `tier`, `action`, `auto`.
+  `repo`, `kind`, `state`, `reason`, `title`, `url`, `unread`, `updated_at`, `rule`, `tier`, `action`, `auto`.
 - `pult inbox --json`: one object per attention item, in §9.2 order: `connection`, `thread_id`, `repo`, `kind`,
-  `reason`, `title`, `url`, `updated_at`, `tier`, `rule`, `proposal_id`.
+  `state`, `reason`, `title`, `url`, `unread`, `updated_at`, `tier`, `rule`, `proposal_id`.
 
 ### 10.4 Global flags and exit status
 
@@ -601,16 +602,19 @@ Time since `updated_at`, largest unit only: `45s`, `12m`, `3h`, `5d`, `7w`.
 the same command/query API as the prompts. It reads the store and never polls the forge: `pult sync` keeps running
 from the scheduler. Like `pult triage` it exits 2 without a terminal.
 
-- **Inbox view:** attention items (§9.1) in §9.2 order, with tier, staged action, repository, kind, reason, age,
-  title. Keys: `d` toggle mark done, `r` toggle mark read, `a` show the staged counts by action and apply after a
-  `y` confirmation, `o` open the link (`open` on macOS, `xdg-open` elsewhere). Staged actions belong to the thread
-  versions shown. Switching views, reloading or quitting with staged actions asks for confirmation (`y` discards
-  them, any other key cancels).
-- **Triage view:** one batch at a time (§8.1), header as in §8.2. Keys: `x` toggle exclusion of the current row, `s`
-  cycle its action (`keep`, `read`, `done`), `a` apply the batch after a `y` confirmation (§8.4), `n` next batch,
-  `p` previous batch, `o` open the link. The view keeps its snapshot until the batch is applied or left.
+- **Inbox view:** attention items (§9.1) in §9.2 order, with tier, staged action, repository, kind, reason,
+  PR state, unread marker, age, title. Keys: `d` toggle mark done, `r` toggle mark read, `a` show the staged
+  counts by action and apply after a `y` confirmation, `o` open the link (`open` on macOS, `xdg-open` elsewhere).
+  Staged actions belong to the thread versions shown. Switching views, reloading or quitting with staged actions
+  asks for confirmation (`y` discards them, any other key cancels).
+- **Triage view:** one batch at a time (§8.1), header as in §8.2, with action, repository, kind, reason, PR state,
+  unread marker, age, title. Keys: `x` toggle exclusion of the current row, `s` cycle its action (`keep`, `read`, `done`),
+  `a` apply the batch after a `y` confirmation (§8.4), `n` next batch, `p` previous batch, `o` open the link. The view
+  keeps its snapshot until the batch is applied or left.
 - **Common keys:** `Tab` switches views, `j`/`k` or arrows move, `R` reloads from the store, `?` help, `q` quits.
   Filters are the command-line flags of §8.1 and §9.4, given to `pult tui`.
+- Both views display PR state (`open`, `merged`, `closed`, empty without PR facts) and mark unread rows with `*`,
+  read rows with `-`.
 - Results of actions (counts, failed writes) show in a status line. Decisions record origin `tui`.
 
 ## 12 Adoption view (v1.1)

@@ -83,6 +83,8 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
                     "repository",
                     "kind",
                     "reason",
+                    "state",
+                    "*",
                     "age",
                     "title",
                 ],
@@ -99,11 +101,25 @@ pub fn draw(frame: &mut Frame, app: &App, now: Timestamp) {
             let rows = rows.iter().zip(&app.edits).map(|(r, e)| {
                 triage::cells(r, e)
                     .into_iter()
-                    .chain([age(now, r.updated_at), r.title.clone()])
+                    .chain([
+                        r.state.map_or("", |state| state.as_str()).to_owned(),
+                        if r.unread { "*" } else { "-" }.to_owned(),
+                        age(now, r.updated_at),
+                        r.title.clone(),
+                    ])
                     .collect()
             });
             (
-                &["action", "repository", "kind", "reason", "age", "title"],
+                &[
+                    "action",
+                    "repository",
+                    "kind",
+                    "reason",
+                    "state",
+                    "*",
+                    "age",
+                    "title",
+                ],
                 rows.collect(),
                 app.row,
                 "No pending proposals.",
@@ -175,13 +191,13 @@ mod tests {
         );
         assert!(
             lines[2].starts_with(
-                "\"tier    stage  repository    kind         reason            age  title"
+                "\"tier    stage  repository    kind         reason            state  *  age  title"
             ),
             "{screen}"
         );
         assert!(
             lines[3].starts_with(
-                "\"notify  done   example/repo  PullRequest  review_requested  4h   Title 4"
+                "\"notify  done   example/repo  PullRequest  review_requested         *  4h   Title 4"
             ),
             "{screen}"
         );
@@ -228,7 +244,10 @@ mod tests {
             .upsert_thread(&ConnectionId("github".into()), &t)
             .unwrap();
         let screen = render(&f.app(None));
-        assert!(screen.contains("mention  1h   Evil[2Jtitle"), "{screen}");
+        assert!(
+            screen.contains("mention         *  1h   Evil[2Jtitle"),
+            "{screen}"
+        );
         assert!(
             !screen.contains(['\x1b', '\x07', '\r', '\u{202E}']),
             "{screen:?}"

@@ -133,6 +133,7 @@ fn json_lists_pending_proposals_in_batch_order() {
             "thread_id": "1",
             "repo": "alice/dotfiles",
             "kind": "PullRequest",
+            "state": null,
             "reason": "mention",
             "title": "Thread 1",
             "url": "https://github.com/example/repo/pull/1",

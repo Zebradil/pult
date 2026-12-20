@@ -154,6 +154,20 @@ impl PullState {
     }
 }
 
+impl FromStr for PullState {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        [Self::Open, Self::Merged, Self::Closed]
+            .into_iter()
+            .find(|state| state.as_str() == s)
+            .ok_or_else(|| ParseError {
+                what: "pull request state",
+                value: s.to_owned(),
+            })
+    }
+}
+
 /// The pull request facts behind a `PullRequest` thread, used to enrich rule inputs (§3.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullFacts {
