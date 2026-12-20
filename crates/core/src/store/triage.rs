@@ -132,6 +132,22 @@ pub struct AttentionItem {
     pub proposal_id: Option<i64>,
 }
 
+/// A recorded forge write, including failed attempts (spec §5.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditRow {
+    pub id: i64,
+    pub at: Timestamp,
+    pub connection: ConnectionId,
+    pub thread_id: ThreadId,
+    pub thread_updated_at: Timestamp,
+    pub repo: RepoName,
+    pub title: String,
+    pub action: Action,
+    pub origin: String,
+    pub rule: Option<String>,
+    pub result: String,
+}
+
 /// One forge write for the audit log (spec §5.5).
 pub(crate) struct AuditEntry<'a> {
     pub key: &'a ThreadKey,
@@ -293,6 +309,31 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// Recorded writes in append order, optionally starting at an inclusive timestamp.
+    pub fn audit_log(&self, since: Option<Timestamp>) -> Result<Vec<AuditRow>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM audit_log WHERE ?1 IS NULL OR at >= ?1 ORDER BY id")?;
+        let rows = stmt
+            .query_map([since.map(Nanos)], |row| {
+                Ok(AuditRow {
+                    id: row.get("id")?,
+                    at: timestamp(row, "at")?,
+                    connection: ConnectionId(row.get("connection")?),
+                    thread_id: ThreadId(row.get("thread_id")?),
+                    thread_updated_at: timestamp(row, "thread_updated_at")?,
+                    repo: RepoName(row.get("repo")?),
+                    title: row.get("title")?,
+                    action: parsed(row, "action")?,
+                    origin: row.get("origin")?,
+                    rule: row.get("rule")?,
+                    result: row.get("result")?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
     }
 
     /// Pending proposals with their threads, unordered.

@@ -9,6 +9,7 @@ use pult_core::forge::ForgeError;
 
 mod cmd {
     pub mod adoption;
+    pub mod audit;
     pub mod inbox;
     pub mod owners;
     pub mod sync;
@@ -47,6 +48,8 @@ enum Command {
     Triage(cmd::triage::Args),
     /// List the threads that need you; mark them done or read
     Inbox(cmd::inbox::Args),
+    /// List recorded forge writes, including failed attempts
+    Audit(cmd::audit::Args),
     /// Generated repository ownership
     #[command(subcommand)]
     Owners(cmd::owners::Command),
@@ -75,6 +78,7 @@ fn main() -> ExitCode {
         Command::Sync(args) => cmd::sync::run(g, args),
         Command::Triage(args) => cmd::triage::run(g, args),
         Command::Inbox(args) => cmd::inbox::run(g, args),
+        Command::Audit(args) => cmd::audit::run(g, args),
         Command::Owners(command) => cmd::owners::run(g, command),
         Command::Adoption(args) => cmd::adoption::run(g, args),
         Command::Tui(args) => tui::run(g, args),

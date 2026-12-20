@@ -297,6 +297,10 @@ activity, so it reaches pult as such an update.
 Every forge write gets one append-only entry: time, connection, thread id, repository, title, action, origin, rule
 (when a proposal was involved), and the result (`ok` or the error). Failed writes are logged too. Reads are not.
 
+`pult audit` lists the entries in append order, even after the corresponding threads have been pruned.
+`--since <timestamp>` keeps entries at or after the given RFC 3339 timestamp. It reads the store without forge
+calls or config. `--json` prints the full entries (§10.3).
+
 ### 5.6 Re-proposal after rule changes
 
 At the start of `pult sync`, `pult triage` and `pult tui`, pending proposals whose fingerprint differs from the current rules are
@@ -586,6 +590,8 @@ added later but not renamed.
   `repo`, `kind`, `state`, `reason`, `title`, `url`, `unread`, `updated_at`, `rule`, `tier`, `action`, `auto`.
 - `pult inbox --json`: one object per attention item, in §9.2 order: `connection`, `thread_id`, `repo`, `kind`,
   `state`, `reason`, `title`, `url`, `unread`, `updated_at`, `tier`, `rule`, `proposal_id`.
+- `pult audit --json`: one object per recorded forge write, in append order: `id`, `at`, `connection`, `thread_id`,
+  `thread_updated_at`, `repo`, `title`, `action`, `origin`, `rule`, `result`.
 
 ### 10.4 Global flags and exit status
 
