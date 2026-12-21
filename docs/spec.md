@@ -297,6 +297,10 @@ activity, so it reaches pult as such an update.
 Every forge write gets one append-only entry: time, connection, thread id, repository, title, action, origin, rule
 (when a proposal was involved), and the result (`ok` or the error). Failed writes are logged too. Reads are not.
 
+`pult audit` lists the entries in append order, even after the corresponding threads have been pruned.
+`--since <timestamp>` keeps entries at or after the given RFC 3339 timestamp. It reads the store without forge
+calls or config. `--json` prints the full entries (§10.3).
+
 ### 5.6 Re-proposal after rule changes
 
 At the start of `pult sync`, `pult triage` and `pult tui`, pending proposals whose fingerprint differs from the current rules are
@@ -543,7 +547,8 @@ By tier (`notify`, `digest`, `list`, `on-demand`, `clear`, then none), then by `
 
 ### 9.3 Listing and commands
 
-`pult inbox` prints a numbered table: `#`, tier, repository, kind, reason, age, title as an OSC 8 link (§6.6). When
+`pult inbox` prints a numbered table: `#`, tier, repository, kind, reason, PR state, unread marker (`*` unread,
+`-` read), age, title as an OSC 8 link (§6.6). The state is empty when there are no pull request facts. When
 stdin and stdout are terminals, a prompt follows:
 
 | Command | Effect |
@@ -563,7 +568,8 @@ Without a terminal, `pult inbox` prints the table without OSC 8 links, adds a UR
 ### 9.4 Flags
 
 `--tier <tier>` (repeatable; `none` selects threads no rule matched), `--repo <pattern>` (repeatable),
-`--connection <id>` (repeatable), `--limit <n>`, `--json` (§10.3; no prompt, no secret).
+`--connection <id>` (repeatable), `--filter <text>` (§11.1), `--limit <n>`, `--json` (§10.3; no prompt, no secret).
+The filter expression and flags narrow the list before `--limit`.
 
 ## 10 Output conventions
 
@@ -583,9 +589,11 @@ outside the table makes the whole command an error.
 added later but not renamed.
 
 - `pult triage --json`: one object per pending proposal, in batch order: `proposal_id`, `connection`, `thread_id`,
-  `repo`, `kind`, `reason`, `title`, `url`, `unread`, `updated_at`, `rule`, `tier`, `action`, `auto`.
+  `repo`, `kind`, `state`, `reason`, `title`, `url`, `unread`, `updated_at`, `rule`, `tier`, `action`, `auto`.
 - `pult inbox --json`: one object per attention item, in §9.2 order: `connection`, `thread_id`, `repo`, `kind`,
-  `reason`, `title`, `url`, `updated_at`, `tier`, `rule`, `proposal_id`.
+  `state`, `reason`, `title`, `url`, `unread`, `updated_at`, `tier`, `rule`, `proposal_id`.
+- `pult audit --json`: one object per recorded forge write, in append order: `id`, `at`, `connection`, `thread_id`,
+  `thread_updated_at`, `repo`, `title`, `action`, `origin`, `rule`, `result`.
 
 ### 10.4 Global flags and exit status
 
@@ -602,14 +610,52 @@ Time since `updated_at`, largest unit only: `45s`, `12m`, `3h`, `5d`, `7w`.
 the same command/query API as the prompts. It reads the store and never polls the forge: `pult sync` keeps running
 from the scheduler. Like `pult triage` it exits 2 without a terminal.
 
-- **Inbox view:** attention items (§9.1) in §9.2 order, with tier, repository, kind, reason, age, title. Keys: `d`
-  mark done, `r` mark read, `o` open the link (`open` on macOS, `xdg-open` elsewhere).
-- **Triage view:** one batch at a time (§8.1), header as in §8.2. Keys: `x` toggle exclusion of the current row, `s`
-  cycle its action (`keep`, `read`, `done`), `a` apply the batch after a `y` confirmation (§8.4), `n` next batch,
-  `p` previous batch, `o` open the link. The view keeps its snapshot until the batch is applied or left.
+- **Inbox view:** attention items (§9.1) in §9.2 order, with tier, staged action, repository, kind, reason,
+  PR state, unread marker, age, title. Keys: `d` toggle mark done, `r` toggle mark read, `a` show the staged
+  counts by action and apply after a `y` confirmation, `o` open the link (`open` on macOS, `xdg-open` elsewhere).
+  Staged actions belong to the thread versions shown. Switching views, reloading or quitting with staged actions
+  asks for confirmation (`y` discards them, any other key cancels).
+- **Triage view:** one batch at a time (§8.1), header as in §8.2, with action, tier, repository, kind, reason,
+  PR state, unread marker, age, title. Keys: `x` toggle exclusion of the current row, `s` cycle its action
+  (`keep`, `read`, `done`), `a` apply the visible rows after a `y` confirmation (§8.4), `n` next batch, `p` previous
+  batch, `o` open the link. The view keeps its snapshot until the batch is applied or left.
 - **Common keys:** `Tab` switches views, `j`/`k` or arrows move, `R` reloads from the store, `?` help, `q` quits.
-  Filters are the command-line flags of §8.1 and §9.4, given to `pult tui`.
-- Results of actions (counts, failed writes) show in a status line. Decisions record origin `tui`.
+  `/` edits the filter, `Esc` clears it, `S` cycles the sort column, `I` inverts the sort direction (§11.1).
+- Both views display PR state (`open`, `merged`, `closed`, empty without PR facts) and mark unread rows with `*`,
+  read rows with `-`.
+- Rows use tier and PR state colours, bold for unread, dim for staged, edited or excluded, and reverse video for the
+  selected row. A non-empty `NO_COLOR` disables colours. The status line shows key hints or action results (counts,
+  failed writes). Decisions record origin `tui`.
+
+### 11.1 Interactive filter and sort
+
+`/` opens the filter line. The list narrows as valid terms are typed. An invalid expression shows an error on the
+line and leaves the last valid list in place. Enter keeps a valid expression, and Esc clears it. The active
+expression shows in the view title and applies to both views. `pult tui --filter '<text>'` starts with that
+expression. The command-line flags of §8.1 and §9.4 still constrain the snapshots, with `--tier`, `--repo` and
+`--connection` using the same predicates. `--limit` caps the matching inbox rows and splits triage batches.
+
+Example: `tier:notify|digest repo:octo-org/* is:unread state:open age<3d !release`.
+
+| Term | Matches |
+| --- | --- |
+| `word`, `"api server"` | Case-insensitive substring of title or repository. Quotes preserve spaces. |
+| `tier:`, `kind:`, `reason:`, `rule:` | Exact value, case-insensitive. `tier:none` matches an item with no tier. |
+| `repo:` | `owner/repo` or `owner/*`, as `--repo`. |
+| `connection:` | Exact connection id. |
+| `state:` | PR state `open`, `merged`, `closed`. |
+| `is:unread`, `is:read` | The unread flag. |
+| `age<2h`, `age>=1w` | Time since the update, compared with `<`, `<=`, `>` or `>=`. Units `s`, `m`, `h`, `d`, `w` combine, e.g. `1d12h`. |
+| `a\|b` | Either value within a term. |
+| `!term` | Negation. |
+
+Terms combine with AND. Age predicates use the current time when filtering or sorting the snapshot, or reloading it.
+`S` cycles tier, repository, kind, reason, state, age, title and the default order (§9.2 for inbox, newest first
+within a triage batch). `I` inverts the order. The column header marks the direction.
+
+Filtering and sorting preserve the thread versions and proposal edits. Triage `a` confirms “N of M rows” and
+applies only the visible rows of the current batch, in their displayed order. Inbox `a` confirms the counts of all
+staged actions, including stages currently hidden by the filter.
 
 ## 12 Adoption view (v1.1)
 

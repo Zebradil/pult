@@ -1,13 +1,17 @@
 //! Proposals, decisions and the audit log (spec §5), and the rows the command/query API reads
 //! (§10.3).
 
+use std::str::FromStr;
+
 use anyhow::{Context, Result};
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Serialize;
 
 use super::{Nanos, Store, ThreadKey, conversion, parsed, timestamp};
-use crate::domain::{Action, ConnectionId, RepoName, SubjectKind, Thread, ThreadId, Tier};
+use crate::domain::{
+    Action, ConnectionId, PullState, RepoName, SubjectKind, Thread, ThreadId, Tier,
+};
 
 /// A rule's verdict on a thread version, as `pult sync` stores it (spec §5.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +99,7 @@ pub struct ProposalRow {
     pub thread_id: ThreadId,
     pub repo: RepoName,
     pub kind: SubjectKind,
+    pub state: Option<PullState>,
     pub reason: String,
     pub title: String,
     /// The thread's link (spec §6.6).
@@ -114,15 +119,33 @@ pub struct AttentionItem {
     pub thread_id: ThreadId,
     pub repo: RepoName,
     pub kind: SubjectKind,
+    pub state: Option<PullState>,
     pub reason: String,
     pub title: String,
     /// The thread's link (spec §6.6).
     pub url: String,
+    pub unread: bool,
     pub updated_at: Timestamp,
     /// The proposal's tier; `None` when no rule matched.
     pub tier: Option<Tier>,
     pub rule: Option<String>,
     pub proposal_id: Option<i64>,
+}
+
+/// A recorded forge write, including failed attempts (spec §5.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditRow {
+    pub id: i64,
+    pub at: Timestamp,
+    pub connection: ConnectionId,
+    pub thread_id: ThreadId,
+    pub thread_updated_at: Timestamp,
+    pub repo: RepoName,
+    pub title: String,
+    pub action: Action,
+    pub origin: String,
+    pub rule: Option<String>,
+    pub result: String,
 }
 
 /// One forge write for the audit log (spec §5.5).
@@ -135,6 +158,10 @@ pub(crate) struct AuditEntry<'a> {
     /// `ok` or the error.
     pub result: &'a str,
 }
+
+const THREAD_ROWS: &str = "SELECT v.*, f.state FROM thread_view v
+    LEFT JOIN pull_facts f ON v.kind = 'PullRequest' AND f.connection = v.connection
+        AND f.repo = v.repo AND f.number = v.number";
 
 impl Store {
     /// Store a proposal for a thread version, superseding the thread's pending one (a thread has
@@ -284,11 +311,36 @@ impl Store {
         Ok(())
     }
 
+    /// Recorded writes in append order, optionally starting at an inclusive timestamp.
+    pub fn audit_log(&self, since: Option<Timestamp>) -> Result<Vec<AuditRow>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM audit_log WHERE ?1 IS NULL OR at >= ?1 ORDER BY id")?;
+        let rows = stmt
+            .query_map([since.map(Nanos)], |row| {
+                Ok(AuditRow {
+                    id: row.get("id")?,
+                    at: timestamp(row, "at")?,
+                    connection: ConnectionId(row.get("connection")?),
+                    thread_id: ThreadId(row.get("thread_id")?),
+                    thread_updated_at: timestamp(row, "thread_updated_at")?,
+                    repo: RepoName(row.get("repo")?),
+                    title: row.get("title")?,
+                    action: parsed(row, "action")?,
+                    origin: row.get("origin")?,
+                    rule: row.get("rule")?,
+                    result: row.get("result")?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
     /// Pending proposals with their threads, unordered.
     pub(crate) fn pending_rows(&self) -> Result<Vec<ProposalRow>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT * FROM thread_view WHERE status = 'pending'")?;
+            .prepare(&format!("{THREAD_ROWS} WHERE status = 'pending'"))?;
         let rows = stmt
             .query_map([], |row| {
                 Ok(ProposalRow {
@@ -297,6 +349,7 @@ impl Store {
                     thread_id: ThreadId(row.get("thread_id")?),
                     repo: RepoName(row.get("repo")?),
                     kind: SubjectKind::from(row.get::<_, String>("kind")?),
+                    state: optional_parsed(row, "state")?,
                     reason: row.get("reason")?,
                     title: row.get("title")?,
                     url: row.get("url")?,
@@ -316,7 +369,7 @@ impl Store {
     pub(crate) fn attention_items(&self) -> Result<Vec<AttentionItem>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT * FROM thread_view WHERE attention")?;
+            .prepare(&format!("{THREAD_ROWS} WHERE attention"))?;
         let rows = stmt
             .query_map([], |row| {
                 Ok(AttentionItem {
@@ -324,14 +377,13 @@ impl Store {
                     thread_id: ThreadId(row.get("thread_id")?),
                     repo: RepoName(row.get("repo")?),
                     kind: SubjectKind::from(row.get::<_, String>("kind")?),
+                    state: optional_parsed(row, "state")?,
                     reason: row.get("reason")?,
                     title: row.get("title")?,
                     url: row.get("url")?,
+                    unread: row.get("unread")?,
                     updated_at: timestamp(row, "updated_at")?,
-                    tier: row
-                        .get::<_, Option<String>>("tier")?
-                        .map(|t| t.parse().map_err(|e| conversion("tier", e)))
-                        .transpose()?,
+                    tier: optional_parsed(row, "tier")?,
                     rule: row.get("rule")?,
                     proposal_id: row.get("proposal_id")?,
                 })
@@ -339,6 +391,16 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     }
+}
+
+fn optional_parsed<T>(row: &Row, idx: &str) -> rusqlite::Result<Option<T>>
+where
+    T: FromStr,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    row.get::<_, Option<String>>(idx)?
+        .map(|value| value.parse().map_err(|e| conversion(idx, e)))
+        .transpose()
 }
 
 fn proposal_row(row: &Row) -> rusqlite::Result<Proposal> {
@@ -368,6 +430,7 @@ fn proposal_row(row: &Row) -> rusqlite::Result<Proposal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{Actor, PullFacts};
     use crate::testing::thread;
 
     fn new(id: &str, rule: &str) -> NewProposal {
@@ -383,6 +446,83 @@ mod tests {
             action: Action::Done,
             auto: false,
             fingerprint: "fp1".into(),
+        }
+    }
+
+    #[test]
+    fn listings_include_pull_state_and_unread() {
+        let store = Store::open_in_memory().unwrap();
+        let gh = ConnectionId("github".into());
+        let cases = [
+            (
+                "open",
+                SubjectKind::PullRequest,
+                1,
+                Some(PullState::Open),
+                true,
+            ),
+            (
+                "merged",
+                SubjectKind::PullRequest,
+                2,
+                Some(PullState::Merged),
+                true,
+            ),
+            (
+                "closed",
+                SubjectKind::PullRequest,
+                3,
+                Some(PullState::Closed),
+                false,
+            ),
+            ("missing", SubjectKind::PullRequest, 4, None, true),
+            ("issue", SubjectKind::Issue, 1, None, true),
+        ];
+        for (id, kind, number, state, unread) in &cases {
+            let t = Thread {
+                kind: kind.clone(),
+                number: Some(*number),
+                unread: *unread,
+                ..thread(id)
+            };
+            store.upsert_thread(&gh, &t).unwrap();
+            if let Some(state) = state {
+                store
+                    .upsert_pull_facts(
+                        &gh,
+                        &t.repo,
+                        &PullFacts {
+                            number: *number,
+                            author: Actor {
+                                login: "bob".into(),
+                                bot: false,
+                            },
+                            state: *state,
+                            draft: false,
+                            requested_reviewers: Vec::new(),
+                            requested_teams: Vec::new(),
+                            web_url: t.web_url.clone(),
+                        },
+                    )
+                    .unwrap();
+            }
+            store
+                .propose(&NewProposal {
+                    action: Action::Keep,
+                    ..new(id, "r")
+                })
+                .unwrap();
+        }
+        let pending = store.pending_rows().unwrap();
+        let inbox = store.attention_items().unwrap();
+        for (id, _, _, state, unread) in cases {
+            let p = pending.iter().find(|row| row.thread_id.0 == id).unwrap();
+            assert_eq!((p.state, p.unread), (state, unread));
+            let i = inbox.iter().find(|row| row.thread_id.0 == id);
+            assert_eq!(
+                i.map(|row| (row.state, row.unread)),
+                unread.then_some((state, unread))
+            );
         }
     }
 

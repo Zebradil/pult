@@ -24,7 +24,7 @@ pub use mirror::ThreadChange;
 pub use state::{Ownership, PollState};
 pub(crate) use triage::AuditEntry;
 pub use triage::{
-    AttentionItem, NewProposal, Origin, Override, Proposal, ProposalRow, ProposalStatus,
+    AttentionItem, AuditRow, NewProposal, Origin, Override, Proposal, ProposalRow, ProposalStatus,
 };
 
 /// Schema migrations in order; `PRAGMA user_version` counts the applied ones. Append only.
