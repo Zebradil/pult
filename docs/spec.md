@@ -366,8 +366,9 @@ stderr and the audit log, and the proposal stays pending for the next sync with 
 A thread's link is the PR's web page from its facts, else the web URL the adapter derived (issue page, repository
 page). For a `CheckSuite` thread whose proposal keeps it (action `keep`), the run looks up the failed workflow run it
 reports and links to that run's page. The lookup reads the workflow name and branch from the title
-(`<workflow> workflow run failed for <branch> branch` _(unverified)_), lists the repository's failed runs for that
-branch, and picks the latest one of that workflow not newer than the thread. Without a title match it picks the
+(`<workflow> workflow run[, Attempt #<n>] <verb phrase> for <branch> branch`; observed variants include
+`failed`, `failed at startup`, `queued`, and `, Attempt #2 failed`), lists the repository's failed runs for
+that branch, and picks the latest one of that workflow not newer than the thread. Without a title match it picks the
 latest failed run not newer than the thread. If nothing is found or the lookup fails, the link falls back to the
 repository's `/actions` page; a lookup failure is logged and never fails the run.
 

@@ -54,15 +54,23 @@ pub(crate) fn failed_run(client: &Client, thread: &Thread) -> Result<Option<Work
         }))
 }
 
-/// Workflow name and branch from `<workflow> workflow run <verb> for <branch> branch`; any
-/// one-word verb, since the exact wording is unverified.
+/// Workflow name and branch from a CheckSuite title, including re-run attempts.
 fn parse_title(title: &str) -> Option<(&str, &str)> {
     // Branch names have no spaces, so the last " for " is the separator.
     let (head, rest) = title.rsplit_once(" for ")?;
     let branch = rest.strip_suffix(" branch")?;
-    let (workflow, verb) = head.rsplit_once(" workflow run ")?;
-    let word = |s: &str| !s.is_empty() && !s.contains(' ');
-    (word(verb) && word(branch)).then_some((workflow, branch))
+    let (workflow, suffix) = head.rsplit_once(" workflow run")?;
+    let verb = if let Some(attempt) = suffix.strip_prefix(", Attempt #") {
+        let (number, verb) = attempt.split_once(' ')?;
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        verb
+    } else {
+        suffix.strip_prefix(' ')?
+    };
+    (!verb.trim().is_empty() && !branch.is_empty() && !branch.contains(' '))
+        .then_some((workflow, branch))
 }
 
 #[cfg(test)]
@@ -79,7 +87,27 @@ mod tests {
             parse_title("CI workflow run cancelled for main branch"),
             Some(("CI", "main"))
         );
+        assert_eq!(
+            parse_title("CI workflow run failed at startup for main branch"),
+            Some(("CI", "main"))
+        );
+        assert_eq!(
+            parse_title("CI workflow run, Attempt #2 failed for main branch"),
+            Some(("CI", "main"))
+        );
+        assert_eq!(
+            parse_title("CI workflow run queued for main branch"),
+            Some(("CI", "main"))
+        );
         assert_eq!(parse_title("CI workflow run for main branch"), None);
+        assert_eq!(
+            parse_title("CI workflow run, Attempt #x failed for main branch"),
+            None
+        );
+        assert_eq!(
+            parse_title("CI workflow run, Attempt #2 for main branch"),
+            None
+        );
         assert_eq!(parse_title("CI workflow run failed for a b branch"), None);
         assert_eq!(parse_title("Something else"), None);
     }
