@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.2](https://github.com/Zebradil/pult/compare/v0.1.1...v0.1.2) (2026-12-21)
+
+
+### Features
+
+* **tui:** stage actions, show state, filter and sort ([#19](https://github.com/Zebradil/pult/issues/19)) ([57a810c](https://github.com/Zebradil/pult/commit/57a810c29278c84a55943f929034092cf48a6570))
+
+
+### Fixes
+
+* **deps:** update rust crate rusqlite ([#8](https://github.com/Zebradil/pult/issues/8)) ([91ac413](https://github.com/Zebradil/pult/commit/91ac4137edcaa8349557d2dc61f12dab71a49f75))
+* **github:** parse CheckSuite title variants ([#18](https://github.com/Zebradil/pult/issues/18)) ([be940f8](https://github.com/Zebradil/pult/commit/be940f88ec3ebb4f446755a5b2095e2e97a72c4f))
+
 ## [0.1.1](https://github.com/Zebradil/pult/compare/v0.1.0...v0.1.1) (2026-12-20)
 
 
