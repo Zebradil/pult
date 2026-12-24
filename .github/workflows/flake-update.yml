@@ -31,7 +31,7 @@ jobs:
     uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@a980f21c01f6e5e0b7d11f33322c82ccc2663a6b # v6.3.0
     with:
       # Schedule and dispatch only, so no fork can reach the self-hosted runner.
-      runs-on: homelab
+      runs-on: ${{ vars.HOMELAB_RUNNER }}
       octo-sts-domain: sts.zebradil.dev
       auto-merge: false
       diff-targets: |
