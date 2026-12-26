@@ -1,11 +1,14 @@
 //! Whole repositories in few requests for the dashboard (spec §13.1). GraphQL, because REST needs
 //! several calls per repository: checks, pull requests, their checks, release, workflow files.
 
+use std::collections::HashMap;
+
 use anyhow::anyhow;
 use jiff::Timestamp;
 use pult_core::domain::RepoName;
 use pult_core::forge::{Checks, ForgeError, Overview, PullOverview, RepoOverview, Result};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::client::{Client, decode, rate_limit_reset};
@@ -15,11 +18,11 @@ const PAGE: usize = 10;
 
 const FIELDS: &str = "
 fragment repo on Repository {
-  nameWithOwner url isPrivate isArchived
+  nameWithOwner url isPrivate
   latestRelease { tagName }
   defaultBranchRef { target { ... on Commit {
     statusCheckRollup { state }
-    history(first: 30) { nodes { committedDate author { name } } }
+    history(first: 30) { pageInfo { hasNextPage } nodes { committedDate author { name } } }
   } } }
   pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
     totalCount
@@ -29,7 +32,7 @@ fragment repo on Repository {
     }
   }
   object(expression: \"HEAD:.github/workflows\") { ... on Tree {
-    entries { name object { ... on Blob { text } } }
+    entries { name type object { ... on Blob { text isTruncated } } }
   } }
 }";
 
@@ -43,13 +46,9 @@ const OWNER: &str = "query($owner: String!, $first: Int!, $after: String) {
   }
 }";
 
-const ONE: &str = "query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) { ...repo }
-}";
-
 #[derive(Deserialize)]
-struct Answer {
-    data: Option<Data>,
+struct Answer<T> {
+    data: Option<T>,
     #[serde(default)]
     errors: Vec<Error>,
 }
@@ -61,11 +60,10 @@ struct Error {
     message: String,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct Data {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnerData {
     repository_owner: Option<Owner>,
-    repository: Option<Repo>,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +92,6 @@ struct Repo {
     name_with_owner: String,
     url: String,
     is_private: bool,
-    is_archived: bool,
     latest_release: Option<Release>,
     default_branch_ref: Option<Branch>,
     pull_requests: Option<Pulls>,
@@ -116,7 +113,20 @@ struct Branch {
 #[serde(rename_all = "camelCase", default)]
 struct Commit {
     status_check_rollup: Option<Rollup>,
-    history: Nodes<Past>,
+    history: History,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct History {
+    page_info: More,
+    nodes: Vec<Option<Past>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct More {
+    has_next_page: bool,
 }
 
 #[derive(Deserialize)]
@@ -125,14 +135,8 @@ struct Rollup {
 }
 
 #[derive(Deserialize)]
-struct Nodes<T> {
-    nodes: Vec<Option<T>>,
-}
-
-impl<T> Default for Nodes<T> {
-    fn default() -> Self {
-        Self { nodes: Vec::new() }
-    }
+struct Commits {
+    nodes: Vec<Option<Head>>,
 }
 
 #[derive(Deserialize)]
@@ -163,7 +167,7 @@ struct Pull {
     is_draft: bool,
     head_ref_name: String,
     is_cross_repository: bool,
-    commits: Nodes<Head>,
+    commits: Commits,
 }
 
 #[derive(Deserialize)]
@@ -180,56 +184,107 @@ struct Tree {
 #[derive(Deserialize)]
 struct Entry {
     name: String,
+    #[serde(rename = "type")]
+    kind: String,
     object: Option<Blob>,
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 struct Blob {
     text: Option<String>,
+    is_truncated: bool,
 }
 
-pub(crate) fn overview(client: &Client, scope: &str) -> Result<Overview> {
-    let (owner, name) = scope
-        .split_once('/')
-        .ok_or_else(|| anyhow!("{scope:?} is not `owner/repo` or `owner/*`"))?;
+pub(crate) fn overview(client: &Client, scope: &[String]) -> Result<Overview> {
     let mut out = Overview::default();
-    if name != "*" {
-        let data = query(client, ONE, json!({"owner": owner, "name": name}), &mut out)?;
-        let repo = data
-            .repository
-            .ok_or_else(|| anyhow!("no repository {scope}, or no access to it"))?;
-        add(&mut out, repo);
-        return Ok(out);
+    let mut names = Vec::new();
+    for entry in scope {
+        let (owner, name) = entry
+            .split_once('/')
+            .ok_or_else(|| anyhow!("{entry:?} is not `owner/repo` or `owner/*`"))?;
+        match name {
+            "*" => whole_owner(client, owner, &mut out)?,
+            _ => names.push((owner, name)),
+        }
     }
+    for batch in names.chunks(PAGE) {
+        by_name(client, batch, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn whole_owner(client: &Client, owner: &str, out: &mut Overview) -> Result<()> {
     let mut after: Option<String> = None;
+    let mut withheld = 0;
     loop {
         let variables = json!({"owner": owner, "first": PAGE, "after": after});
-        let page = query(client, OWNER, variables, &mut out)?
+        let page = query::<OwnerData>(client, OWNER, variables, out)?
             .repository_owner
             .ok_or_else(|| anyhow!("no user or organisation {owner}, or no access to it"))?
             .repositories;
-        for repo in page.nodes.into_iter().flatten() {
-            add(&mut out, repo);
+        for repo in page.nodes {
+            match repo {
+                Some(repo) => add(out, repo),
+                None => withheld += 1,
+            }
         }
         if !page.page_info.has_next_page {
-            return Ok(out);
+            break;
         }
         after = page.page_info.end_cursor;
     }
+    if withheld > 0 {
+        out.warnings.push(format!(
+            "{owner}/*: GitHub withheld {withheld} repositories"
+        ));
+    }
+    Ok(())
+}
+
+/// Repositories by name in one request, each under its own alias.
+fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Result<()> {
+    let mut parameters = Vec::new();
+    let mut fields = String::new();
+    let mut variables = serde_json::Map::new();
+    for (i, (owner, name)) in names.iter().enumerate() {
+        parameters.push(format!("$o{i}: String!, $n{i}: String!"));
+        fields += &format!("  r{i}: repository(owner: $o{i}, name: $n{i}) {{ ...repo }}\n");
+        variables.insert(format!("o{i}"), json!(owner));
+        variables.insert(format!("n{i}"), json!(name));
+    }
+    let text = format!("query({}) {{\n{fields}}}", parameters.join(", "));
+    let mut found: HashMap<String, Option<Repo>> = query(client, &text, variables.into(), out)?;
+    for (i, (owner, name)) in names.iter().enumerate() {
+        match found.remove(&format!("r{i}")).flatten() {
+            Some(repo) => add(out, repo),
+            None => {
+                let name = format!("{owner}/{name}");
+                // GitHub's own message usually names it already, in quotes.
+                if !out
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("'{name}'")))
+                {
+                    out.warnings.push(format!("{name}: withheld by GitHub"));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Run a query. Errors next to data are partial answers and become warnings.
-fn query(
+fn query<T: DeserializeOwned>(
     client: &Client,
     query: &str,
     variables: serde_json::Value,
     out: &mut Overview,
-) -> Result<Data> {
+) -> Result<T> {
     let body = json!({"query": format!("{query}{FIELDS}"), "variables": variables});
     let mut res = client.graphql(&body)?;
     let reset = rate_limit_reset(&res, Timestamp::now()).flatten();
-    let answer: Answer = decode("POST graphql", &mut res)?;
+    let answer: Answer<T> = decode("POST graphql", &mut res)?;
     if answer
         .errors
         .iter()
@@ -250,47 +305,59 @@ fn query(
 }
 
 fn add(out: &mut Overview, repo: Repo) {
-    if repo.is_archived {
-        return;
-    }
+    let name = repo.name_with_owner;
+    let mut warn = |what: String| out.warnings.push(format!("{name}: {what}"));
+
     let commit = repo
         .default_branch_ref
         .and_then(|b| b.target)
         .unwrap_or_default();
-    let pulls = repo.pull_requests.unwrap_or(Pulls {
-        total_count: 0,
-        nodes: Vec::new(),
-    });
-    if pulls.total_count > pulls.nodes.len() {
-        out.warnings.push(format!(
-            "{}: showing {} of {} open pull requests",
-            repo.name_with_owner,
-            pulls.nodes.len(),
-            pulls.total_count
-        ));
+    let commits: Vec<Past> = commit.history.nodes.into_iter().flatten().collect();
+    let last_human_commit = commits
+        .iter()
+        .find(|c| !by_bot(c))
+        .map(|c| c.committed_date);
+    let gave_up = last_human_commit.is_none() && commit.history.page_info.has_next_page;
+    let searched_back_to = commits.last().filter(|_| gave_up).map(|c| c.committed_date);
+
+    let mut pulls = Vec::new();
+    match repo.pull_requests {
+        Some(found) => {
+            pulls.extend(found.nodes.into_iter().flatten().map(pull));
+            if found.total_count > pulls.len() {
+                let (shown, all) = (pulls.len(), found.total_count);
+                warn(format!("showing {shown} of {all} open pull requests"));
+            }
+        }
+        None => warn("GitHub withheld the pull requests".into()),
     }
+
+    let mut workflows = Vec::new();
+    for entry in repo.object.unwrap_or_default().entries {
+        let is_yaml = entry.name.ends_with(".yml") || entry.name.ends_with(".yaml");
+        if entry.kind != "blob" || !is_yaml {
+            continue;
+        }
+        let blob = entry.object.unwrap_or_default();
+        if blob.text.is_none() || blob.is_truncated {
+            warn(format!(
+                "workflow {} is unreadable or cut; library versions may be missing",
+                entry.name
+            ));
+        }
+        workflows.extend(blob.text);
+    }
+
     out.repositories.push(RepoOverview {
-        name: RepoName(repo.name_with_owner),
+        name: RepoName(name),
         url: repo.url,
         private: repo.is_private,
         checks: checks(commit.status_check_rollup),
-        last_human_commit: commit
-            .history
-            .nodes
-            .into_iter()
-            .flatten()
-            .find(|c| !by_bot(c))
-            .map(|c| c.committed_date),
+        last_human_commit,
+        searched_back_to,
         latest_release: repo.latest_release.map(|r| r.tag_name),
-        pulls: pulls.nodes.into_iter().flatten().map(pull).collect(),
-        workflows: repo
-            .object
-            .unwrap_or_default()
-            .entries
-            .into_iter()
-            .filter(|e| e.name.ends_with(".yml") || e.name.ends_with(".yaml"))
-            .filter_map(|e| e.object?.text)
-            .collect(),
+        pulls,
+        workflows,
     });
 }
 

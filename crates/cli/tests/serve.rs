@@ -42,7 +42,7 @@ fn serves_the_refreshed_snapshot_and_stops_on_sigterm() {
             r#"{"data": {"repositoryOwner": {"repositories": {
                 "pageInfo": {"hasNextPage": false, "endCursor": null},
                 "nodes": [{"nameWithOwner": "example/app", "url": "https://github.com/example/app",
-                  "isPrivate": false, "isArchived": false, "latestRelease": null,
+                  "isPrivate": false, "latestRelease": null,
                   "defaultBranchRef": null, "pullRequests": {"totalCount": 0, "nodes": []},
                   "object": null}]}}}}"#,
         );

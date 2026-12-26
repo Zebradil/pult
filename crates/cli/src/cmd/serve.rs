@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use pult_core::adoption::{self, Library};
@@ -48,10 +48,11 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     let every = Duration::from_secs(args.refresh_minutes * 60);
     std::thread::spawn(move || {
         loop {
+            let started = Instant::now();
             if let Err(e) = refresh(&config, &libraries, &state_dir) {
                 eprintln!("{}", term::clean(&format!("refresh: {e:#}")));
             }
-            std::thread::sleep(every);
+            std::thread::sleep(every.saturating_sub(started.elapsed()));
         }
     });
     serve(args.listen, state)?;

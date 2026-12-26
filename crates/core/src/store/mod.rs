@@ -111,10 +111,20 @@ impl Store {
     /// Run `f` in one write transaction (`BEGIN IMMEDIATE`), committing when it returns `Ok`.
     /// Inside another `write`, `f` joins the outer transaction.
     pub fn write<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.transaction("BEGIN IMMEDIATE", f)
+    }
+
+    /// Run several reads in `f` on one state of the store, whatever other processes commit
+    /// meanwhile.
+    pub fn read<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.transaction("BEGIN DEFERRED", f)
+    }
+
+    fn transaction<T>(&self, begin: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
         if !self.conn.is_autocommit() {
             return f();
         }
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        self.conn.execute_batch(begin)?;
         let result = f().and_then(|value| {
             self.conn.execute_batch("COMMIT")?;
             Ok(value)

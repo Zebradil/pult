@@ -90,7 +90,7 @@ A secret is an inline table with exactly one key. A plain string where a secret 
 | `{ file = "~/.config/pult/token" }` | The file's content, surrounding whitespace trimmed; `~/` expands to `$HOME`; empty is an error. |
 | `{ command = ["gh", "auth", "token", "--user", "alice"] }` | The command's stdout, trimmed. Run without a shell, 30 s timeout, which also covers reading its output: a background process the command leaves holding stdout or stderr open makes it an error. A non-zero exit is an error that quotes the first line of stderr. |
 
-A secret is resolved at most once per process and only when a forge call needs it: `pult triage --json` and
+A secret is resolved at most once per process (`pult serve`: per refresh) and only when a forge call needs it: `pult triage --json` and
 `pult inbox --json` never resolve one. Secret values never reach stdout, stderr, logs, the store or `--json`.
 Pinning the login in the `command` form matters: with two gh accounts, a switched active account would make pult
 read another inbox and see every thread as new.
@@ -733,18 +733,25 @@ repositories.
 
 Per repository: checks of the default branch's head, open pull requests with the checks of their head commit, the
 latest release, the workflow files, and the latest commit on the default branch that no bot authored. An author whose
-name ends in `[bot]` is a bot; only the 30 most recent commits are looked at. An `owner/*` scope entry covers the
-owner's repositories without archived ones and forks.
+name ends in `[bot]` is a bot. An `owner/*` scope entry covers the owner's repositories without archived ones and
+forks; an `owner/repo` entry always counts.
+
+The 30 most recent commits are searched for a human's. When all are bots' and older ones are left, the last human
+commit is known only to be older than the oldest one searched: the page shows `>5d`, and the repository counts as quiet
+only if that is already past the limit of §13.3.
 
 GitHub is asked through GraphQL, 10 repositories per request, because REST needs several requests per repository
 ([ADR 0012](adr/0012-dashboard-stack.md)). At most 50 open pull requests per repository are read. Whatever GitHub
-withholds or pult cuts shows as a warning on the page, so missing data does not look like good news.
+withholds or pult cuts shows as a warning on the page, so missing data does not look like good news: repositories, pull
+requests, and workflow files that are unreadable or cut.
 
 ### 13.2 Refresh
 
 The first refresh runs at start, the next ones every `--refresh-minutes`. Each replaces a connection's rows in the
-store in one transaction. When a connection fails, its rows and their age stay and the page shows the error. Tokens are
-resolved again on every refresh. A page request reads only the store.
+store in one transaction. When a connection fails, its rows and their age stay, and the page says so in general words:
+the error itself goes only to stderr, because it can quote the output of a token command (§2.3). A refresh that takes
+longer than the interval is followed by the next one at once. Tokens are resolved again on every refresh. A page request
+reads only the store, in one transaction.
 
 If `adoption.toml` exists, each row also has the tracked libraries (§2.6) the repository pins, with the tags of §12.2
 and the latest release. Unlike `pult adoption`, a library's `include` is not read, and a tag is not checked against its

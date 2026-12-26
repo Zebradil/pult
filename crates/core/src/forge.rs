@@ -134,6 +134,9 @@ pub struct RepoOverview {
     /// Latest commit on the default branch that no bot authored; `None` when the recent ones all
     /// are a bot's.
     pub last_human_commit: Option<Timestamp>,
+    /// Date of the oldest commit examined when the search for a human's gave up with older ones
+    /// left: the last human commit is older than this. `None` when the search was complete.
+    pub searched_back_to: Option<Timestamp>,
     /// Tag of the latest release.
     pub latest_release: Option<String>,
     /// Open pull requests.
@@ -218,9 +221,10 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// Repositories of a scope entry with their state, for the dashboard (spec §13.1): one
-    /// repository for `owner/repo`; for `owner/*` all but archived ones and forks.
-    fn overview(&self, _scope: &str) -> Result<Overview> {
+    /// Repositories of the scope entries with their state, for the dashboard (spec §13.1):
+    /// `owner/repo` names one repository, `owner/*` all but archived ones and forks. Entries may
+    /// overlap, and so may the answer.
+    fn overview(&self, _scope: &[String]) -> Result<Overview> {
         Err(not_supported())
     }
 }

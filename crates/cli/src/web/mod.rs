@@ -74,16 +74,19 @@ async fn index(Extract(state): Extract<Arc<State>>) -> Response {
 
 fn render(state: &State, now: Timestamp) -> Result<String> {
     let store = Store::open(&state.state_dir)?;
-    let sections = state
-        .connections
-        .iter()
-        .map(|id| {
-            Ok(Section {
-                connection: id.clone(),
-                refresh: store.repository_refresh(id)?,
-                rows: store.repositories(id)?,
+    // One state of the store, or a refresh could pair its new rows with the old age and warnings.
+    let sections = store.read(|| {
+        state
+            .connections
+            .iter()
+            .map(|id| {
+                Ok(Section {
+                    connection: id.clone(),
+                    refresh: store.repository_refresh(id)?,
+                    rows: store.repositories(id)?,
+                })
             })
-        })
-        .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()
+    })?;
     Ok(page::page(&sections, &state.settings, now).into_string())
 }

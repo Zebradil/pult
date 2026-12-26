@@ -13,7 +13,7 @@ use crate::domain::ConnectionId;
 pub struct Refresh {
     /// The last successful refresh: the age of the rows.
     pub refreshed_at: Option<Timestamp>,
-    /// Why the last refresh failed, when it did.
+    /// Why the last refresh failed, when it did, without details that only the log may hold.
     pub error: Option<String>,
     /// What the forge withheld or cut in the last successful refresh.
     pub warnings: Vec<String>,
@@ -46,15 +46,17 @@ impl Store {
             )?;
             Ok(())
         })
+        .with_context(|| format!("writing repositories of {}", connection.0))
     }
 
-    /// Record a failed refresh; the rows of the last success stay.
+    /// Record a failed refresh; the rows of the last success stay. `error` is shown on the page.
     pub fn repositories_failed(&self, connection: &ConnectionId, error: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO repository_refreshes (connection, error, warnings) VALUES (?1, ?2, '[]')
              ON CONFLICT (connection) DO UPDATE SET error = excluded.error",
             [&connection.0, error],
-        )?;
+        )
+        .with_context(|| format!("writing the last refresh of {}", connection.0))?;
         Ok(())
     }
 

@@ -91,7 +91,7 @@ impl Forge for GitHub {
         adoption::open_pulls(&self.client, repo)
     }
 
-    fn overview(&self, scope: &str) -> Result<Overview> {
+    fn overview(&self, scope: &[String]) -> Result<Overview> {
         overview::overview(&self.client, scope)
     }
 }

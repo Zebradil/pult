@@ -29,7 +29,7 @@ pub enum Call {
     LatestRelease(RepoName),
     TagCommit(RepoName, String),
     OpenPulls(RepoName),
-    Overview(String),
+    Overview(Vec<String>),
 }
 
 /// A `Forge` over canned data that logs every call. Set the public fields before use; script
@@ -187,9 +187,14 @@ impl Forge for FakeForge {
         Ok(self.open_pulls.get(repo).cloned().unwrap_or_default())
     }
 
-    fn overview(&self, scope: &str) -> Result<Overview> {
-        self.record(Call::Overview(scope.to_owned()))?;
-        Ok(self.overviews.get(scope).cloned().unwrap_or_default())
+    fn overview(&self, scope: &[String]) -> Result<Overview> {
+        self.record(Call::Overview(scope.to_vec()))?;
+        let mut all = Overview::default();
+        for found in scope.iter().filter_map(|s| self.overviews.get(s)) {
+            all.repositories.extend(found.repositories.clone());
+            all.warnings.extend(found.warnings.clone());
+        }
+        Ok(all)
     }
 }
 

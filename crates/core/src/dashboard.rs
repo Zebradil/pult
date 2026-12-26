@@ -11,7 +11,7 @@ use crate::adoption::{self, Library};
 use crate::api::ForgeProvider;
 use crate::config::Config;
 use crate::domain::{ConnectionId, RepoName};
-use crate::forge::{Checks, PullOverview, RepoOverview};
+use crate::forge::{Checks, ForgeError, Overview, PullOverview, RepoOverview};
 use crate::owners;
 use crate::store::Store;
 
@@ -66,9 +66,11 @@ impl Settings {
             return false;
         }
         let limit = SignedDuration::from_hours(24 * i64::from(self.quiet_after_days));
+        // Without a human commit found, the oldest one examined bounds how recent it can be.
         any(&self.quiet)
             || row
                 .last_human_commit
+                .or(row.searched_back_to)
                 .is_none_or(|t| now.duration_since(t) > limit)
     }
 }
@@ -104,8 +106,10 @@ pub struct Row {
     pub private: bool,
     /// Checks of the default branch's head.
     pub checks: Option<Checks>,
-    /// Latest recent commit by a human on the default branch.
+    /// Latest commit by a human on the default branch.
     pub last_human_commit: Option<Timestamp>,
+    /// As in [`RepoOverview::searched_back_to`].
+    pub searched_back_to: Option<Timestamp>,
     /// Tag of the latest release.
     pub latest_release: Option<String>,
     /// Open pull requests.
@@ -174,7 +178,8 @@ pub fn group(row: &Row, settings: &Settings, now: Timestamp) -> Group {
 }
 
 /// Refresh the snapshot of every connection (§13.2). A connection that fails keeps its old rows
-/// and records the error; only a store failure is returned. Returns the recorded errors.
+/// and records a summary of the error; only a store failure is returned. Returns the full errors,
+/// for the log.
 pub fn refresh(
     store: &Store,
     config: &Config,
@@ -188,13 +193,26 @@ pub fn refresh(
                 store.replace_repositories(id, &rows, &warnings, Timestamp::now())?;
             }
             Err(e) => {
-                let error = format!("{e:#}");
-                store.repositories_failed(id, &error)?;
-                failed.push((id.clone(), error));
+                store.repositories_failed(id, &summary(&e))?;
+                failed.push((id.clone(), format!("{e:#}")));
             }
         }
     }
     Ok(failed)
+}
+
+/// What the page may say about a failed refresh. The error itself can quote the stderr of a token
+/// command, and the page has no login.
+fn summary(e: &anyhow::Error) -> String {
+    match e.chain().find_map(|c| c.downcast_ref::<ForgeError>()) {
+        Some(ForgeError::Unauthorized(_)) => "the forge rejected the credentials".into(),
+        Some(ForgeError::Forbidden(_)) => "the forge denied access".into(),
+        Some(ForgeError::RateLimited { reset_at }) => match reset_at {
+            Some(t) => format!("the forge's rate limit is exhausted until {t:.0}"),
+            None => "the forge's rate limit is exhausted".into(),
+        },
+        _ => "the log of `pult serve` has the reason".into(),
+    }
 }
 
 fn fetch(
@@ -204,15 +222,12 @@ fn fetch(
     forges: &dyn ForgeProvider,
 ) -> Result<(Vec<Row>, Vec<String>)> {
     let forge = forges.forge(id)?;
-    let mut repos: Vec<RepoOverview> = Vec::new();
-    let mut warnings = Vec::new();
-    for scope in &config.connections[id].scope {
-        let found = forge
-            .overview(scope)
-            .with_context(|| format!("reading the repositories of {scope}"))?;
-        repos.extend(found.repositories);
-        warnings.extend(found.warnings);
-    }
+    let Overview {
+        repositories: mut repos,
+        warnings,
+    } = forge
+        .overview(&config.connections[id].scope)
+        .with_context(|| format!("reading the repositories of connection {}", id.0))?;
     // Scope entries may overlap (`owner/*` and `owner/repo`).
     repos.sort_by_key(|r| r.name.0.to_ascii_lowercase());
     repos.dedup_by(|a, b| a.name.0.eq_ignore_ascii_case(&b.name.0));
@@ -260,6 +275,7 @@ fn row(repo: RepoOverview, tracked: &[(&Library, Option<String>)]) -> Row {
         private: repo.private,
         checks: repo.checks,
         last_human_commit: repo.last_human_commit,
+        searched_back_to: repo.searched_back_to,
         latest_release: repo.latest_release,
         pulls: repo.pulls,
         libraries,
@@ -269,7 +285,6 @@ fn row(repo: RepoOverview, tracked: &[(&Library, Option<String>)]) -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::{ForgeError, Overview};
     use crate::testing::{Call, FakeForge};
 
     const SHA: &str = "1111111111111111111111111111111111111111";
@@ -285,6 +300,7 @@ mod tests {
             private: false,
             checks: Some(Checks::Passing),
             last_human_commit: Some(at("2026-12-20T00:00:00Z")),
+            searched_back_to: None,
             latest_release: None,
             pulls: Vec::new(),
             workflows: Vec::new(),
@@ -402,14 +418,14 @@ mod tests {
         let first = store.repository_refresh(&id()).unwrap().refreshed_at;
 
         forge.fail(
-            Call::Overview("example/*".into()),
-            ForgeError::Unauthorized("HTTP 401".into()),
+            Call::Overview(vec!["example/*".into()]),
+            ForgeError::Unauthorized("HTTP 401 s3cret".into()),
         );
         let failed = refresh(&store, &config, &[], &forge).unwrap();
-        assert_eq!(failed.len(), 1);
+        assert!(failed[0].1.contains("s3cret"), "the log gets it all");
         let state = store.repository_refresh(&id()).unwrap();
         assert_eq!(state.refreshed_at, first, "the age of the rows stays");
-        assert!(state.error.unwrap().contains("HTTP 401"));
+        assert_eq!(state.error.unwrap(), "the forge rejected the credentials");
         assert_eq!(store.repositories(&id()).unwrap().len(), 1);
 
         refresh(&store, &config, &[], &forge).unwrap();
@@ -434,6 +450,22 @@ mod tests {
         assert_eq!(of(&|_| {}, d), Group::Active);
         assert_eq!(of(&|r| r.last_human_commit = old, d), Group::Quiet);
         assert_eq!(of(&|r| r.last_human_commit = None, d), Group::Quiet);
+        let only_bots_since = |s: &str| {
+            let t = Some(at(s));
+            of(
+                &move |r| {
+                    r.last_human_commit = None;
+                    r.searched_back_to = t;
+                },
+                d,
+            )
+        };
+        assert_eq!(only_bots_since("2026-10-01T00:00:00Z"), Group::Quiet);
+        assert_eq!(
+            only_bots_since("2026-12-20T00:00:00Z"),
+            Group::Active,
+            "a human may have worked on it a week ago"
+        );
         assert_eq!(
             of(&|r| r.pulls = vec![pull("renovate/x")], d),
             Group::NeedsYou
@@ -480,5 +512,30 @@ mod tests {
         assert_eq!(Settings::parse("").unwrap(), Settings::default());
         assert!(Settings::parse("quiet = [\"nope\"]").is_err());
         assert!(Settings::parse("quite = []").is_err());
+    }
+
+    #[test]
+    fn an_unknown_error_is_not_shown() {
+        let e = anyhow::anyhow!("secret command gh failed: token s3cret");
+        assert!(!summary(&e.context("resolving the token")).contains("s3cret"));
+    }
+
+    #[test]
+    fn one_read_sees_one_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let (reader, writer) = (
+            Store::open(dir.path()).unwrap(),
+            Store::open(dir.path()).unwrap(),
+        );
+        reader
+            .read(|| {
+                assert_eq!(reader.repository_refresh(&id())?.refreshed_at, None);
+                let rows = [row(overview("example/app"), &[])];
+                writer.replace_repositories(&id(), &rows, &[], Timestamp::now())?;
+                assert_eq!(reader.repositories(&id())?, []);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(reader.repositories(&id()).unwrap().len(), 1);
     }
 }

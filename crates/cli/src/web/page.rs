@@ -104,8 +104,17 @@ fn row(r: &Row, now: Timestamp) -> Markup {
                 @for p in of(PullKind::Release) { (pull(p, false)) }
             }
             td { @for l in &r.libraries { (library(l)) } }
-            td.num { @match r.last_human_commit { Some(t) => (term::age(now, t)), None => "-" } }
+            td.num { (last_work(r, now)) }
         }
+    }
+}
+
+/// Age of the last human commit; `>5d` when the search ended there without finding one.
+fn last_work(r: &Row, now: Timestamp) -> String {
+    match (r.last_human_commit, r.searched_back_to) {
+        (Some(t), _) => term::age(now, t),
+        (None, Some(t)) => format!(">{}", term::age(now, t)),
+        (None, None) => "-".to_owned(),
     }
 }
 
@@ -121,19 +130,19 @@ fn pull(p: &PullOverview, title: bool) -> Markup {
 
 /// Bot updates, counted by outcome; the numbers unfold.
 fn updates(pulls: &[&PullOverview]) -> Markup {
-    let count = |c| pulls.iter().filter(|p| p.checks == c).count();
-    let parts = [
-        (count(Some(Checks::Failing)), "failing", "bad"),
-        (count(Some(Checks::Passing)), "green", "good"),
-        (count(Some(Checks::Pending)), "running", "warn"),
-        (count(None), "unchecked", "none"),
+    let states = [
+        Some(Checks::Failing),
+        Some(Checks::Passing),
+        Some(Checks::Pending),
+        None,
     ];
+    let counts = states.map(|c| (pulls.iter().filter(|p| p.checks == c).count(), look(c)));
     html! {
         @if !pulls.is_empty() {
             details.updates {
                 summary {
-                    @for (n, what, class) in parts.iter().filter(|p| p.0 > 0) {
-                        span class=(class) { (n) " " (what) } " "
+                    @for (n, look) in counts.iter().filter(|(n, _)| *n > 0) {
+                        span class=(look.class) { (n) " " (look.label) } " "
                     }
                 }
                 @for p in pulls { (pull(p, true)) }
@@ -154,13 +163,25 @@ fn library(l: &LibraryUse) -> Markup {
     }
 }
 
-fn checks(c: Option<Checks>) -> Markup {
+/// How a check state looks everywhere on the page.
+struct Look {
+    class: &'static str,
+    mark: &'static str,
+    label: &'static str,
+}
+
+fn look(c: Option<Checks>) -> Look {
     let (class, mark, label) = match c {
         Some(Checks::Passing) => ("good", "✓", "passing"),
         Some(Checks::Failing) => ("bad", "✗", "failing"),
         Some(Checks::Pending) => ("warn", "●", "running"),
         None => ("none", "–", "no checks"),
     };
+    Look { class, mark, label }
+}
+
+fn checks(c: Option<Checks>) -> Markup {
+    let Look { class, mark, label } = look(c);
     html! { span class=(class) title=(label) role="img" aria-label=(label) { (mark) } }
 }
 
@@ -185,6 +206,7 @@ mod tests {
             private: false,
             checks: Some(Checks::Passing),
             last_human_commit: Some("2026-12-26T00:00:00Z".parse().unwrap()),
+            searched_back_to: None,
             latest_release: None,
             pulls: vec![PullOverview {
                 number: 7,
@@ -237,5 +259,21 @@ mod tests {
         for s in ["Last refresh failed: HTTP 502", "data withheld"] {
             assert!(html.contains(s), "{s}");
         }
+    }
+
+    #[test]
+    fn last_work_shows_a_bound_when_only_bots_were_found() {
+        let now = "2026-12-27T00:00:00Z".parse().unwrap();
+        let bots = Row {
+            last_human_commit: None,
+            searched_back_to: Some("2026-12-22T00:00:00Z".parse().unwrap()),
+            ..row("example/app", "t")
+        };
+        assert_eq!(last_work(&bots, now), ">5d");
+        let none = Row {
+            searched_back_to: None,
+            ..bots
+        };
+        assert_eq!(last_work(&none, now), "-");
     }
 }
