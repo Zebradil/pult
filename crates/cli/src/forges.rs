@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, anyhow};
 use pult_core::api::ForgeProvider;
-use pult_core::config::{Config, Connection, ForgeKind};
+use pult_core::config::{Config, Connection, ForgeKind, Identity};
 use pult_core::domain::ConnectionId;
 use pult_core::forge::Forge;
 use pult_forge_github::GitHub;
@@ -47,13 +47,25 @@ impl ForgeProvider for Forges<'_> {
 }
 
 fn build(id: &ConnectionId, connection: &Connection) -> Result<Box<dyn Forge>> {
-    let token = connection
-        .token
-        .resolve()
-        .with_context(|| format!("resolving the token of connection {}", id.0))?;
-    Ok(match connection.forge {
-        ForgeKind::Github => Box::new(GitHub::new(&connection.api_url, token.expose())),
-    })
+    let url = &connection.api_url;
+    let ForgeKind::Github = connection.forge;
+    Ok(Box::new(match connection.identity()? {
+        Identity::Token(token) => {
+            let token = token
+                .resolve()
+                .with_context(|| format!("resolving the token of connection {}", id.0))?;
+            GitHub::new(url, token.expose())
+        }
+        Identity::App(app) => {
+            let of = || format!("the private key of connection {}", id.0);
+            let key = app
+                .private_key
+                .resolve()
+                .with_context(|| format!("resolving {}", of()))?;
+            GitHub::with_app(url, &app.id, key.expose())
+                .with_context(|| format!("reading {}", of()))?
+        }
+    }))
 }
 
 /// The connections named by `--connection`, or all of them. An unknown name is a usage error.

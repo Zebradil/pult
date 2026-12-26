@@ -208,8 +208,25 @@ pub(crate) fn overview(client: &Client, scope: &[String]) -> Result<Overview> {
             _ => names.push((owner, name)),
         }
     }
-    for batch in names.chunks(PAGE) {
-        by_name(client, batch, &mut out)?;
+    // A request is about one owner, because an App has one token per owner.
+    names.sort_by_key(|(owner, _)| owner.to_ascii_lowercase());
+    for of_owner in names.chunk_by(|a, b| a.0.eq_ignore_ascii_case(b.0)) {
+        for batch in of_owner.chunks(PAGE) {
+            by_name(client, batch, &mut out)?;
+        }
+    }
+    let mut owners: Vec<String> = scope
+        .iter()
+        .filter_map(|s| Some(s.split_once('/')?.0.to_ascii_lowercase()))
+        .collect();
+    owners.sort();
+    owners.dedup();
+    for owner in owners {
+        if !client.covers(&owner)? {
+            out.warnings.push(format!(
+                "{owner}: the GitHub App is not installed there, so private data is missing"
+            ));
+        }
     }
     Ok(out)
 }
@@ -219,7 +236,7 @@ fn whole_owner(client: &Client, owner: &str, out: &mut Overview) -> Result<()> {
     let mut withheld = 0;
     loop {
         let variables = json!({"owner": owner, "first": PAGE, "after": after});
-        let page = query::<OwnerData>(client, OWNER, variables, out)?
+        let page = query::<OwnerData>(client, owner, OWNER, variables, out)?
             .repository_owner
             .ok_or_else(|| anyhow!("no user or organisation {owner}, or no access to it"))?
             .repositories;
@@ -242,7 +259,7 @@ fn whole_owner(client: &Client, owner: &str, out: &mut Overview) -> Result<()> {
     Ok(())
 }
 
-/// Repositories by name in one request, each under its own alias.
+/// Repositories of one owner by name in one request, each under its own alias.
 fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Result<()> {
     let mut parameters = Vec::new();
     let mut fields = String::new();
@@ -254,7 +271,8 @@ fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Resul
         variables.insert(format!("n{i}"), json!(name));
     }
     let text = format!("query({}) {{\n{fields}}}", parameters.join(", "));
-    let mut found: HashMap<String, Option<Repo>> = query(client, &text, variables.into(), out)?;
+    let mut found: HashMap<String, Option<Repo>> =
+        query(client, names[0].0, &text, variables.into(), out)?;
     for (i, (owner, name)) in names.iter().enumerate() {
         match found.remove(&format!("r{i}")).flatten() {
             Some(repo) => add(out, repo),
@@ -277,12 +295,13 @@ fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Resul
 /// Run a query. Errors next to data are partial answers and become warnings.
 fn query<T: DeserializeOwned>(
     client: &Client,
+    owner: &str,
     query: &str,
     variables: serde_json::Value,
     out: &mut Overview,
 ) -> Result<T> {
     let body = json!({"query": format!("{query}{FIELDS}"), "variables": variables});
-    let mut res = client.graphql(&body)?;
+    let mut res = client.graphql(owner, &body)?;
     let reset = rate_limit_reset(&res, Timestamp::now()).flatten();
     let answer: Answer<T> = decode("POST graphql", &mut res)?;
     if answer

@@ -439,7 +439,8 @@ mod tests {
         let connection = Connection {
             forge: ForgeKind::Github,
             api_url: "http://unused".into(),
-            token: SecretRef::Env("UNUSED".into()),
+            token: Some(SecretRef::Env("UNUSED".into())),
+            app: None,
             scope: scope.iter().map(|s| s.to_string()).collect(),
         };
         Config {

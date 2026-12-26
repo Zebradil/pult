@@ -1539,9 +1539,12 @@ name = "pult-forge-github"
 version = "0.1.2"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "httpmock",
  "jiff",
  "pult-core",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "ureq",

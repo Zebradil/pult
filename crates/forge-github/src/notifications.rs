@@ -40,9 +40,10 @@ struct Repository {
 
 pub(crate) fn poll(client: &Client, cursor: &PollCursor) -> Result<Poll> {
     let started = Timestamp::now();
+    let path = "/notifications";
     let what = "GET /notifications";
     let mut req = client
-        .get("/notifications", JSON)
+        .get(path, JSON)?
         .query("all", "true")
         .query("per_page", "50");
     if let Some(since) = cursor.since {
@@ -62,7 +63,7 @@ pub(crate) fn poll(client: &Client, cursor: &PollCursor) -> Result<Poll> {
         return Ok(Poll::NotModified { poll_interval });
     }
     let last_modified = header(&res, "last-modified");
-    let threads = dedupe(client.pages::<Notification>(what, res)?)
+    let threads = dedupe(client.pages::<Notification>(path, res)?)
         .into_iter()
         .map(thread)
         .collect();

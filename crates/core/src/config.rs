@@ -76,11 +76,42 @@ pub struct Connection {
     /// API base URL.
     #[serde(default = "default_api_url")]
     pub api_url: String,
-    /// The token, as a secret reference.
-    pub token: SecretRef,
+    /// A token, as a secret reference.
+    pub token: Option<SecretRef>,
+    /// A GitHub App, in place of a token.
+    pub app: Option<App>,
     /// `owner/*` and `owner/repo` patterns for `owners generate` and `adoption`.
     #[serde(default)]
     pub scope: Vec<String>,
+}
+
+/// A GitHub App as the identity of a connection.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct App {
+    /// The App's client ID or App ID.
+    pub id: String,
+    /// The App's private key in PEM form, as a secret reference.
+    pub private_key: SecretRef,
+}
+
+/// How a connection authenticates.
+pub enum Identity<'a> {
+    /// With a token.
+    Token(&'a SecretRef),
+    /// As a GitHub App.
+    App(&'a App),
+}
+
+impl Connection {
+    /// The one identity of the connection; naming none or both is a config error.
+    pub fn identity(&self) -> Result<Identity<'_>> {
+        match (&self.token, &self.app) {
+            (Some(token), None) => Ok(Identity::Token(token)),
+            (None, Some(app)) => Ok(Identity::App(app)),
+            _ => bail!("needs exactly one of `token` and `app`"),
+        }
+    }
 }
 
 /// Forges pult has an adapter for.
@@ -107,6 +138,9 @@ impl Config {
     fn parse(text: &str) -> Result<Self> {
         let config: Self = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
         for (id, connection) in &config.connections {
+            connection
+                .identity()
+                .with_context(|| format!("connections.{}", id.0))?;
             for pattern in &connection.scope {
                 if !is_repo_pattern(pattern) {
                     bail!(
@@ -205,6 +239,29 @@ mod tests {
         assert_eq!(github.forge, ForgeKind::Github);
         assert_eq!(github.api_url, "https://api.github.com");
         assert_eq!(github.scope, ["alice/*", "octo-org/*"]);
+    }
+
+    #[test]
+    fn a_connection_has_one_identity() {
+        let parse = |identity: &str| {
+            Config::parse(&format!("[connections.gh]\nforge = \"github\"\n{identity}"))
+        };
+        let app = "app = { id = \"Iv1.abc\", private_key = { file = \"/key.pem\" } }\n";
+        let config = parse(app).unwrap();
+        let Identity::App(got) = config.connections[&ConnectionId("gh".into())]
+            .identity()
+            .unwrap()
+        else {
+            panic!("not an App");
+        };
+        assert_eq!(got.id, "Iv1.abc");
+        assert_eq!(got.private_key, SecretRef::File("/key.pem".into()));
+        for bad in ["", &format!("{app}token = {{ env = \"T\" }}\n")] {
+            let msg = format!("{:#}", parse(bad).unwrap_err());
+            assert!(msg.contains("connections.gh: needs exactly one"), "{msg}");
+        }
+        let pasted = parse("app = { id = \"1\", private_key = \"s3cret\" }\n").unwrap_err();
+        assert!(!format!("{pasted:#}").contains("s3cret"), "{pasted:#}");
     }
 
     #[test]

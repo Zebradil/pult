@@ -1,5 +1,6 @@
 //! HTTP plumbing for the GitHub REST API: headers, status mapping and `Link` pagination.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
@@ -11,16 +12,23 @@ use ureq::http::Response;
 use ureq::typestate::{WithBody, WithoutBody};
 use ureq::{Agent, Body, RequestBuilder};
 
+use crate::app::{AccessToken, App, Installation, Installations};
+
 pub(crate) const JSON: &str = "application/vnd.github+json";
+
+pub(crate) enum Auth {
+    Token(String),
+    App(App, Mutex<Installations>),
+}
 
 pub(crate) struct Client {
     agent: Agent,
     api_url: String,
-    auth: String,
+    auth: Auth,
 }
 
 impl Client {
-    pub(crate) fn new(api_url: &str, token: &str) -> Self {
+    pub(crate) fn new(api_url: &str, auth: Auth) -> Self {
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .user_agent(concat!("pult/", env!("CARGO_PKG_VERSION")))
@@ -33,7 +41,7 @@ impl Client {
         Self {
             agent,
             api_url: api_url.trim_end_matches('/').to_owned(),
-            auth: format!("Bearer {token}"),
+            auth,
         }
     }
 
@@ -46,14 +54,15 @@ impl Client {
     }
 
     /// A GET of `path` (relative to the API URL, or absolute) with auth and version headers.
-    pub(crate) fn get(&self, path: &str, accept: &str) -> RequestBuilder<WithoutBody> {
-        self.headers(self.agent.get(self.url(path)), accept)
+    pub(crate) fn get(&self, path: &str, accept: &str) -> Result<RequestBuilder<WithoutBody>> {
+        let token = self.token(owner_of(path))?;
+        Ok(headers(self.agent.get(self.url(path)), &token, accept))
     }
 
     /// GET `path` as JSON; `None` on 404.
     pub(crate) fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>> {
         let what = format!("GET {path}");
-        check(&what, self.get(path, JSON).call())?
+        check(&what, self.get(path, JSON)?.call())?
             .map(|mut res| decode(&what, &mut res))
             .transpose()
     }
@@ -61,18 +70,20 @@ impl Client {
     /// Every item of a list endpoint, following `Link: rel="next"`. 404 is an error.
     pub(crate) fn get_all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
         let what = format!("GET {path}");
-        let res = check(&what, self.get(path, JSON).call())?;
-        self.pages(&what, required(&what, res)?)
+        let res = check(&what, self.get(path, JSON)?.call())?;
+        self.pages(path, required(&what, res)?)
     }
 
-    /// The items of `first` and of every page after it.
+    /// The items of `res`, the answer to a GET of `path`, and of every page after it.
     pub(crate) fn pages<T: DeserializeOwned>(
         &self,
-        what: &str,
+        path: &str,
         mut res: Response<Body>,
     ) -> Result<Vec<T>> {
         let mut items = Vec::new();
-        let mut what = what.to_owned();
+        let mut what = format!("GET {path}");
+        // GitHub's links name a repository by number, so the owner comes from `path`.
+        let token = self.token(owner_of(path))?;
         loop {
             let next = header(&res, "link").and_then(|h| next_link(&h));
             items.extend(decode::<Vec<T>>(&what, &mut res)?);
@@ -84,39 +95,113 @@ impl Client {
                 return Err(anyhow!("{what}: next page {next} is outside the API URL").into());
             }
             what = format!("GET {next}");
-            res = required(&what, check(&what, self.get(&next, JSON).call())?)?;
+            let req = headers(self.agent.get(&next), &token, JSON);
+            res = required(&what, check(&what, req.call())?)?;
         }
     }
 
-    /// POST a GraphQL query. The endpoint sits next to the REST root: `/graphql` on github.com,
+    /// POST a GraphQL query about `owner`'s repositories. The endpoint sits next to the REST root: `/graphql` on github.com,
     /// `/api/graphql` beside `/api/v3` on GitHub Enterprise.
-    pub(crate) fn graphql(&self, body: &serde_json::Value) -> Result<Response<Body>> {
+    pub(crate) fn graphql(&self, owner: &str, body: &serde_json::Value) -> Result<Response<Body>> {
         let base = self.api_url.strip_suffix("/v3").unwrap_or(&self.api_url);
         let what = "POST graphql";
-        let req = self.headers(self.agent.post(format!("{base}/graphql")), JSON);
+        let token = self.token(Some(owner))?;
+        let req = headers(self.agent.post(format!("{base}/graphql")), &token, JSON);
         required(what, check(what, req.send_json(body))?)
     }
 
     pub(crate) fn patch(&self, path: &str) -> Result<()> {
-        self.send_empty(&format!("PATCH {path}"), self.agent.patch(self.url(path)))
+        self.send_empty("PATCH", path, self.agent.patch(self.url(path)))
     }
 
     pub(crate) fn delete(&self, path: &str) -> Result<()> {
         let req = self.agent.delete(self.url(path)).force_send_body();
-        self.send_empty(&format!("DELETE {path}"), req)
+        self.send_empty("DELETE", path, req)
     }
 
-    fn send_empty(&self, what: &str, req: RequestBuilder<WithBody>) -> Result<()> {
-        let res = self.headers(req, JSON).send_empty();
+    fn send_empty(&self, method: &str, path: &str, req: RequestBuilder<WithBody>) -> Result<()> {
+        let res = headers(req, &self.token(owner_of(path))?, JSON).send_empty();
         // A thread that is already gone needs no write: the trait calls these idempotent.
-        check(what, res).map(drop)
+        check(&format!("{method} {path}"), res).map(drop)
     }
 
-    fn headers<B>(&self, req: RequestBuilder<B>, accept: &str) -> RequestBuilder<B> {
-        req.header("Authorization", &self.auth)
-            .header("Accept", accept)
-            .header("X-GitHub-Api-Version", "2022-11-28")
+    /// Whether the identity is meant to see the private repositories of `owner`: any user token,
+    /// but an App only where it is installed.
+    pub(crate) fn covers(&self, owner: &str) -> Result<bool> {
+        let Auth::App(app, state) = &self.auth else {
+            return Ok(true);
+        };
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(self
+            .installations(app, &mut state)?
+            .iter()
+            .any(|i| i.account.login.eq_ignore_ascii_case(owner)))
     }
+
+    /// The token for a request about `owner`; `None` stands for an endpoint about the user.
+    fn token(&self, owner: Option<&str>) -> Result<String> {
+        let (app, state) = match &self.auth {
+            Auth::Token(token) => return Ok(token.clone()),
+            Auth::App(app, state) => (app, state),
+        };
+        let owner = owner.ok_or_else(|| {
+            anyhow!("a GitHub App has no inbox and no user: this needs a connection with a token")
+        })?;
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = self.installations(app, &mut state)?;
+        // Any installation can read what is public elsewhere.
+        let id = all
+            .iter()
+            .find(|i| i.account.login.eq_ignore_ascii_case(owner))
+            .or(all.first())
+            .ok_or_else(|| anyhow!("the GitHub App is not installed on any account"))?
+            .id;
+        if let Some(token) = state.tokens.get(&id) {
+            return Ok(token.clone());
+        }
+        let path = format!("/app/installations/{id}/access_tokens");
+        let what = format!("POST {path}");
+        let jwt = app.jwt(Timestamp::now())?;
+        let req = headers(self.agent.post(self.url(&path)), &jwt, JSON);
+        let mut res = required(&what, check(&what, req.send_empty())?)?;
+        let AccessToken { token } = decode(&what, &mut res)?;
+        state.tokens.insert(id, token.clone());
+        Ok(token)
+    }
+
+    /// The App's active installations, asked for once.
+    // shortcut: one page of 100; follow the links once an App is installed on more accounts.
+    fn installations<'a>(
+        &self,
+        app: &App,
+        state: &'a mut Installations,
+    ) -> Result<&'a [Installation]> {
+        if state.known.is_none() {
+            let path = "/app/installations?per_page=100";
+            let what = format!("GET {path}");
+            let jwt = app.jwt(Timestamp::now())?;
+            let req = headers(self.agent.get(self.url(path)), &jwt, JSON);
+            let mut res = required(&what, check(&what, req.call())?)?;
+            let mut all: Vec<Installation> = decode(&what, &mut res)?;
+            all.retain(|i| i.suspended_at.is_none());
+            state.known = Some(all);
+        }
+        Ok(state.known.as_deref().unwrap_or_default())
+    }
+}
+
+fn headers<B>(req: RequestBuilder<B>, token: &str, accept: &str) -> RequestBuilder<B> {
+    req.header("Authorization", format!("Bearer {token}"))
+        .header("Accept", accept)
+        .header("X-GitHub-Api-Version", "2022-11-28")
+}
+
+/// The owner whose data `path` asks for.
+fn owner_of(path: &str) -> Option<&str> {
+    path.strip_prefix("/repos/")
+        .or_else(|| path.strip_prefix("/users/"))?
+        .split(['/', '?'])
+        .next()
 }
 
 /// Maps a response to the result callers act on: success and `304` pass, `404` is `None`, auth

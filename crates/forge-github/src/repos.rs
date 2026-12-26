@@ -54,7 +54,7 @@ pub(crate) fn codeowners(client: &Client, repo: &RepoName) -> Result<Option<Stri
     for path in CODEOWNERS {
         let path = format!("/repos/{}/contents/{path}", repo.0);
         let what = format!("GET {path}");
-        let req = client.get(&path, "application/vnd.github.raw+json");
+        let req = client.get(&path, "application/vnd.github.raw+json")?;
         if let Some(mut res) = check(&what, req.call())? {
             return Ok(Some(res.body_mut().read_to_string().with_context(|| what)?));
         }
