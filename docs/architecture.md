@@ -42,6 +42,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/sink.rs` | M4 | The `Sink` trait and `NotifyCommand` (§3.3, spec §6.7). |
 | `src/generate.rs` | M4 | `pult owners generate` I/O: forge lookups, then `owners.rs` to write the file (spec §7.3). |
 | `src/adoption.rs` | M8 | `adoption.toml`, workflow scan, report building (spec §2.6, §12). |
+| `src/dashboard.rs`, `src/store/repositories.rs` | M9 | `dashboard.toml`, refresh, grouping and the stored snapshot (spec §13). |
 
 ### 2.2 `pult-forge-github`
 
@@ -55,6 +56,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/repos.rs` | M2 | CODEOWNERS read, permission, user, teams. |
 | `tests/*.rs`, `tests/fixtures/*.json` | M2 | Adapter tests against a mocked server ([ADR 0004](adr/0004-http-mocking-with-httpmock.md)). |
 | `src/adoption.rs` | M8 | Workflow files, releases, tag commits, open PRs (spec §12). |
+| `src/overview.rs` | M9 | The GraphQL query behind the dashboard (spec §13.1). |
 
 ### 2.3 `pult-cli`
 
@@ -69,6 +71,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `tests/triage.rs` | M5 | Prompt tests. |
 | `tests/inbox.rs` | M6 | Prompt tests. |
 | `src/tui/*.rs` | M7 | The TUI (spec §11). M7 adds `pult tui` to `main.rs`. |
+| `src/cmd/serve.rs`, `src/web/*` | M9 | `pult serve`: refresh thread, HTTP server and page (spec §13, [ADR 0012](adr/0012-dashboard-stack.md)). |
 
 ### 2.4 Shared lines
 

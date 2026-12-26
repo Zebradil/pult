@@ -9,7 +9,7 @@ use crate::api::ForgeProvider;
 use crate::domain::{
     ConnectionId, Permission, PullFacts, RepoName, SubjectKind, Team, Thread, ThreadId, WorkflowRun,
 };
-use crate::forge::{Forge, ForgeError, OpenPull, Poll, PollCursor, Repository, Result};
+use crate::forge::{Forge, ForgeError, OpenPull, Overview, Poll, PollCursor, Repository, Result};
 
 /// One call to [`FakeForge`], with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,7 @@ pub enum Call {
     LatestRelease(RepoName),
     TagCommit(RepoName, String),
     OpenPulls(RepoName),
+    Overview(String),
 }
 
 /// A `Forge` over canned data that logs every call. Set the public fields before use; script
@@ -58,6 +59,8 @@ pub struct FakeForge {
     pub tags: HashMap<(RepoName, String), String>,
     /// `open_pulls`, by repository.
     pub open_pulls: HashMap<RepoName, Vec<OpenPull>>,
+    /// `overview`, by scope entry.
+    pub overviews: HashMap<String, Overview>,
     polls: Mutex<VecDeque<Result<Poll>>>,
     failures: Mutex<Vec<(Call, ForgeError)>>,
     calls: Mutex<Vec<Call>>,
@@ -182,6 +185,11 @@ impl Forge for FakeForge {
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
         self.record(Call::OpenPulls(repo.clone()))?;
         Ok(self.open_pulls.get(repo).cloned().unwrap_or_default())
+    }
+
+    fn overview(&self, scope: &str) -> Result<Overview> {
+        self.record(Call::Overview(scope.to_owned()))?;
+        Ok(self.overviews.get(scope).cloned().unwrap_or_default())
     }
 }
 

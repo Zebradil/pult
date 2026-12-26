@@ -18,10 +18,11 @@ user show up as **attention items** in `pult inbox`. `notify_command` pushes new
 - v1: `pult sync`, `pult triage`, `pult inbox`, `pult owners generate`, one GitHub connection in practice.
 - TUI: `pult tui`, an inbox view and a triage view over the same command/query API (§11).
 - v1.1: `pult adoption`, a read-only library adoption and release status view (§12).
+- Dashboard: `pult serve`, a read-only web page over all repositories (§13).
 
 ### 1.2 Out of scope
 
-Digest delivery, Slack, `pult serve`, the web UI, launchd or home-manager wiring, the autopilot port, the dependency
+Digest delivery, Slack, forge writes from the web page, launchd or home-manager wiring, the autopilot port, the dependency
 bot, and Forgejo or Codeberg adapters. The `Forge`, `Source` and `Sink` seams stay so they can plug in later
 ([architecture.md §3](architecture.md#3-seams)).
 
@@ -54,6 +55,7 @@ secret.
 | `triage.toml` | for `sync`, `triage`, `inbox`, `tui` | user | rules and triage settings (§2.4) |
 | `owners.toml` | no | `pult owners generate` | generated repository ownership (§2.5) |
 | `adoption.toml` | for `adoption` | user | tracked libraries (§2.6) |
+| `dashboard.toml` | no | user | which repositories count as quiet (§13.3) |
 
 Unknown keys are errors, so a typo never silently disables a setting. Errors name the file and the key.
 
@@ -65,7 +67,7 @@ Unknown keys are errors, so a typo never silently disables a setting. Errors nam
 forge = "github"                    # the only forge in v1
 api_url = "https://api.github.com"  # optional; this is the default
 token = { command = ["gh", "auth", "token", "--user", "alice"] }
-scope = ["alice/*", "octo-org/*"]   # repositories for `adoption`
+scope = ["alice/*", "octo-org/*"]   # repositories for `adoption` and `serve`
 ```
 
 - The table key (`github` above) is the connection id. It appears in the store, in `--connection` and in `--json`.
@@ -713,3 +715,59 @@ A repository whose scan fails (an unreadable workflow file, a server error) beco
 repository and the message instead of failing the whole report; rejected credentials and an exhausted rate
 limit still fail it. Forge text (repository names, tags, titles, changelogs) is printed without control
 characters; changelogs keep their line breaks.
+
+## 13 Repository dashboard
+
+`pult serve` serves one read-only web page that shows the state of every repository in the connections' `scope` and
+what needs the user. It writes nothing to a forge.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--listen <ADDR>` | `127.0.0.1:8080` | Address to listen on |
+| `--refresh-minutes <N>` | `10` | Minutes between two refreshes |
+
+There is no login. Whatever exposes the address beyond the machine must control access, because the page names private
+repositories.
+
+### 13.1 Data
+
+Per repository: checks of the default branch's head, open pull requests with the checks of their head commit, the
+latest release, the workflow files, and the latest commit on the default branch that no bot authored. An author whose
+name ends in `[bot]` is a bot; only the 30 most recent commits are looked at. An `owner/*` scope entry covers the
+owner's repositories without archived ones and forks.
+
+GitHub is asked through GraphQL, 10 repositories per request, because REST needs several requests per repository
+([ADR 0012](adr/0012-dashboard-stack.md)). At most 50 open pull requests per repository are read. Whatever GitHub
+withholds or pult cuts shows as a warning on the page, so missing data does not look like good news.
+
+### 13.2 Refresh
+
+The first refresh runs at start, the next ones every `--refresh-minutes`. Each replaces a connection's rows in the
+store in one transaction. When a connection fails, its rows and their age stay and the page shows the error. Tokens are
+resolved again on every refresh. A page request reads only the store.
+
+If `adoption.toml` exists, each row also has the tracked libraries (§2.6) the repository pins, with the tags of §12.2
+and the latest release. Unlike `pult adoption`, a library's `include` is not read, and a tag is not checked against its
+commit.
+
+### 13.3 `dashboard.toml`
+
+```toml
+quiet_after_days = 30            # without a commit by a human
+active = ["alice/ci-kit"]        # never quiet
+quiet = ["octo-org/*"]           # always quiet; `active` wins
+```
+
+### 13.4 Page
+
+Pull requests are of one kind each, told by the head branch: **release** (`release-please--branches--…`), **update**
+(`renovate/…`, `dependabot/…`, `automation/flake-update`) or **other**. A pull request from a fork is always other.
+
+Rows are in three groups; drafts never count as waiting:
+
+- **Needs you:** the default branch's checks fail, or an other pull request is open. In a repository that is not quiet,
+  an open release or update pull request counts too. Failing default branches come first.
+- **Active:** nothing waits.
+- **Quiet:** no recent commit by a human, and at most bot updates and releases wait. Folded.
+
+A text filter hides rows that do not contain the typed text. `GET /healthz` answers `ok` while the process serves.

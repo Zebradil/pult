@@ -12,12 +12,14 @@ mod cmd {
     pub mod audit;
     pub mod inbox;
     pub mod owners;
+    pub mod serve;
     pub mod sync;
     pub mod triage;
 }
 mod forges;
 mod term;
 mod tui;
+mod web;
 
 /// A forge-neutral control desk over your repositories.
 #[derive(Parser)]
@@ -55,6 +57,8 @@ enum Command {
     Owners(cmd::owners::Command),
     /// Library adoption and release status across repositories
     Adoption(cmd::adoption::Args),
+    /// Web dashboard over all repositories, refreshed in the background
+    Serve(cmd::serve::Args),
     /// Full-screen inbox and triage views
     Tui(tui::Args),
 }
@@ -81,6 +85,7 @@ fn main() -> ExitCode {
         Command::Audit(args) => cmd::audit::run(g, args),
         Command::Owners(command) => cmd::owners::run(g, command),
         Command::Adoption(args) => cmd::adoption::run(g, args),
+        Command::Serve(args) => cmd::serve::run(g, args),
         Command::Tui(args) => tui::run(g, args),
     };
     result.unwrap_or_else(|e| {

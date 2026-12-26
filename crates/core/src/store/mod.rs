@@ -5,6 +5,7 @@
 //! `pult sync` does for a run's changes; it must never wrap a forge call or user input (§3.6).
 
 mod mirror;
+mod repositories;
 mod state;
 mod triage;
 
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::{ConnectionId, ThreadId};
 
 pub use mirror::ThreadChange;
+pub use repositories::Refresh;
 pub use state::{Ownership, PollState};
 pub(crate) use triage::AuditEntry;
 pub use triage::{
@@ -31,6 +33,7 @@ pub use triage::{
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001-initial.sql"),
     include_str!("../../migrations/0002-poll-login.sql"),
+    include_str!("../../migrations/0003-repositories.sql"),
 ];
 
 /// A thread of a connection: the key of the mirror.
