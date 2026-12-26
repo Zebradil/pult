@@ -88,7 +88,7 @@ A secret is an inline table with exactly one key. A plain string where a secret 
 | --- | --- |
 | `{ env = "GH_TOKEN" }` | The variable's value; unset or empty is an error. |
 | `{ file = "~/.config/pult/token" }` | The file's content, surrounding whitespace trimmed; `~/` expands to `$HOME`; empty is an error. |
-| `{ command = ["gh", "auth", "token", "--user", "alice"] }` | The command's stdout, trimmed. Run without a shell, 30 s timeout, which also covers reading its output: a background process the command leaves holding stdout or stderr open makes it an error. A non-zero exit is an error that quotes the first line of stderr. |
+| `{ command = ["gh", "auth", "token", "--user", "alice"] }` | The command's stdout, trimmed. Run without a shell, 30 s timeout, which also covers reading its output: a background process the command leaves holding stdout open makes it an error. stderr is discarded, because it can hold the secret. An error names the program and its exit status, never its arguments or output. |
 
 A secret is resolved at most once per process (`pult serve`: per refresh) and only when a forge call needs it: `pult triage --json` and
 `pult inbox --json` never resolve one. Secret values never reach stdout, stderr, logs, the store or `--json`.
@@ -749,9 +749,9 @@ requests, and workflow files that are unreadable or cut.
 
 The first refresh runs at start, the next ones every `--refresh-minutes`. Each replaces a connection's rows in the
 store in one transaction. When a connection fails, its rows and their age stay, and the page says so in general words:
-the error itself goes only to stderr, because it can quote the output of a token command (§2.3). A refresh that takes
-longer than the interval is followed by the next one at once. Tokens are resolved again on every refresh. A page request
-reads only the store, in one transaction.
+the error itself goes only to stderr, because it can name files, commands and URLs and the page has no login. A refresh
+that takes longer than the interval is followed by the next one at once. Tokens are resolved again on every refresh. A
+page request reads only the store, in one transaction.
 
 If `adoption.toml` exists, each row also has the tracked libraries (§2.6) the repository pins, with the tags of §12.2
 and the latest release. Unlike `pult adoption`, a library's `include` is not read, and a tag is not checked against its

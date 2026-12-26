@@ -201,8 +201,8 @@ pub fn refresh(
     Ok(failed)
 }
 
-/// What the page may say about a failed refresh. The error itself can quote the stderr of a token
-/// command, and the page has no login.
+/// What the page may say about a failed refresh. The page has no login, and the error itself names
+/// files, commands and URLs of the deployment.
 fn summary(e: &anyhow::Error) -> String {
     match e.chain().find_map(|c| c.downcast_ref::<ForgeError>()) {
         Some(ForgeError::Unauthorized(_)) => "the forge rejected the credentials".into(),
@@ -419,10 +419,10 @@ mod tests {
 
         forge.fail(
             Call::Overview(vec!["example/*".into()]),
-            ForgeError::Unauthorized("HTTP 401 s3cret".into()),
+            ForgeError::Unauthorized("GET /user: HTTP 401".into()),
         );
         let failed = refresh(&store, &config, &[], &forge).unwrap();
-        assert!(failed[0].1.contains("s3cret"), "the log gets it all");
+        assert!(failed[0].1.contains("GET /user"), "{}", failed[0].1);
         let state = store.repository_refresh(&id()).unwrap();
         assert_eq!(state.refreshed_at, first, "the age of the rows stays");
         assert_eq!(state.error.unwrap(), "the forge rejected the credentials");
@@ -516,8 +516,8 @@ mod tests {
 
     #[test]
     fn an_unknown_error_is_not_shown() {
-        let e = anyhow::anyhow!("secret command gh failed: token s3cret");
-        assert!(!summary(&e.context("resolving the token")).contains("s3cret"));
+        let e = anyhow::anyhow!("reading secret file /run/secrets/token");
+        assert!(!summary(&e.context("resolving the token")).contains("/run"));
     }
 
     #[test]

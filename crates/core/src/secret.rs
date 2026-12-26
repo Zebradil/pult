@@ -1,5 +1,6 @@
 //! Secret references and their resolution (spec §2.3). A [`SecretRef`] in config says where a
-//! secret lives; [`SecretRef::resolve`] reads it. Errors and `Debug` output never contain the value.
+//! secret lives; [`SecretRef::resolve`] reads it. Errors and `Debug` output never contain the value,
+//! nor anything a secret command printed or was given as arguments.
 
 use std::fmt;
 use std::io::Read;
@@ -123,7 +124,7 @@ impl SecretRef {
             }
             Self::Command(argv) => (
                 run(argv, COMMAND_TIMEOUT)?,
-                format!("secret command {argv:?}"),
+                format!("the output of secret command {}", argv[0]),
             ),
         };
         let value = value.trim();
@@ -144,28 +145,25 @@ fn expand_home(path: &str) -> Result<PathBuf> {
     }
 }
 
-/// Run `argv` without a shell and return its stdout; a non-zero exit quotes stderr's first line.
+/// Run `argv` without a shell and return its stdout. Its stderr is discarded, because it can hold
+/// the secret and errors end up in logs.
 fn run(argv: &[String], timeout: Duration) -> Result<String> {
     let (program, args) = argv.split_first().context("secret command is empty")?;
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .with_context(|| format!("running secret command {program}"))?;
-    // Drain both pipes on threads so a chatty command cannot block on a full pipe. Pipes, not
-    // files, keep the secret off disk; the channels let the reads share the command's deadline.
-    let drain = |mut pipe: Box<dyn Read + Send>| {
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let mut buf = Vec::new();
-            _ = tx.send(pipe.read_to_end(&mut buf).map(|_| buf));
-        });
-        rx
-    };
-    let stdout = drain(Box::new(child.stdout.take().expect("piped stdout")));
-    let stderr = drain(Box::new(child.stderr.take().expect("piped stderr")));
+    // Drain the pipe on a thread so a chatty command cannot block on a full pipe. A pipe, not a
+    // file, keeps the secret off disk; the channel lets the read share the command's deadline.
+    let mut pipe = child.stdout.take().expect("piped stdout");
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        _ = tx.send(pipe.read_to_end(&mut buf).map(|_| buf));
+    });
     let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -181,29 +179,24 @@ fn run(argv: &[String], timeout: Duration) -> Result<String> {
         }
         thread::sleep(Duration::from_millis(20));
     };
-    // A process the command left running in the background inherits its pipes, so EOF waits for
+    if !status.success() {
+        bail!("secret command {program} failed ({status}); run it by hand to see why");
+    }
+    // A process the command left running in the background inherits the pipe, so EOF waits for
     // that process too. The floor gives a command that exited just before the deadline time to
     // have its output read.
-    let joined = |rx: mpsc::Receiver<std::io::Result<Vec<u8>>>| {
-        let left = deadline
-            .saturating_duration_since(Instant::now())
-            .max(Duration::from_millis(500));
-        rx.recv_timeout(left)
-            .map_err(|_| {
-                anyhow!(
-                    "secret command {program} exited, but a process it started still holds \
-                     its output open"
-                )
-            })?
-            .with_context(|| format!("reading output of secret command {program}"))
-    };
-    let stdout = joined(stdout)?;
-    let stderr = joined(stderr)?;
-    if !status.success() {
-        let stderr = String::from_utf8_lossy(&stderr);
-        let first = stderr.lines().next().unwrap_or("").trim();
-        bail!("secret command {program} failed ({status}): {first}");
-    }
+    let left = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(500));
+    let stdout = rx
+        .recv_timeout(left)
+        .map_err(|_| {
+            anyhow!(
+                "secret command {program} exited, but a process it started still holds its \
+                 output open"
+            )
+        })?
+        .with_context(|| format!("reading output of secret command {program}"))?;
     String::from_utf8(stdout)
         .map_err(|_| anyhow!("secret command {program} printed non-UTF-8 output"))
 }
@@ -252,15 +245,17 @@ mod tests {
     }
 
     #[test]
-    fn command_failure_quotes_first_stderr_line() {
-        let err = SecretRef::Command(sh(
-            "echo s3cret; echo 'no account' >&2; echo more >&2; exit 3",
-        ))
-        .resolve()
-        .unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(msg.contains("no account"), "{msg}");
-        assert!(!msg.contains("more") && !msg.contains("s3cret"), "{msg}");
+    fn command_errors_name_only_the_program_and_its_status() {
+        for (script, reason) in [
+            ("echo s3cret; echo s3cret >&2; exit 3", "exit status: 3"),
+            ("echo s3cret >&2", "is unset or empty"),
+            ("echo s3cret; printf '\\377'", "non-UTF-8"),
+        ] {
+            let err = SecretRef::Command(sh(script)).resolve().unwrap_err();
+            let msg = format!("{err:?}");
+            assert!(msg.contains("/bin/sh") && msg.contains(reason), "{msg}");
+            assert!(!msg.contains("s3cret"), "{msg}");
+        }
     }
 
     #[test]
@@ -272,12 +267,7 @@ mod tests {
     #[test]
     fn a_background_process_holding_stdout_cannot_hang_resolution() {
         let started = Instant::now();
-        // stderr goes away so the leftover sleep holds only the stdout pipe, not the test's log.
-        let err = run(
-            &sh("echo s3cret; sleep 5 2>/dev/null &"),
-            Duration::from_millis(300),
-        )
-        .unwrap_err();
+        let err = run(&sh("echo s3cret; sleep 5 &"), Duration::from_millis(300)).unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("still holds its output open"), "{msg}");
         assert!(!msg.contains("s3cret"), "{msg}");
