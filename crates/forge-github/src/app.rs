@@ -24,6 +24,8 @@ pub(crate) struct App {
 pub(crate) struct Installation {
     pub(crate) id: u64,
     pub(crate) account: Account,
+    /// `all`, or `selected` when the account picked single repositories.
+    pub(crate) repository_selection: String,
     pub(crate) suspended_at: Option<Timestamp>,
 }
 
@@ -37,6 +39,17 @@ pub(crate) struct Account {
 #[derive(Deserialize)]
 pub(crate) struct AccessToken {
     pub(crate) token: String,
+}
+
+/// How much of an owner's private data an identity is meant to see.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Coverage {
+    /// Every repository, as far as pult can tell.
+    Full,
+    /// Only the repositories the owner selected for the App.
+    Selected,
+    /// None: the App is not installed there.
+    Public,
 }
 
 /// What GitHub answered so far.

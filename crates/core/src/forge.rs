@@ -49,6 +49,10 @@ pub enum ForgeError {
     /// was not authorised for, or a token without access to one repository.
     #[error("forge denied access: {0}")]
     Forbidden(String),
+    /// The identity is an app that no account has installed, or only accounts that suspended it, so
+    /// it can read nothing, not even public data.
+    #[error("the app has no active installation on any account")]
+    NotInstalled,
     /// Rate limit exhausted; retry after `reset_at` when the forge says.
     #[error("forge rate limit exhausted")]
     RateLimited {

@@ -10,10 +10,10 @@ use pult_core::forge::{Forge, ForgeError};
 use pult_forge_github::GitHub;
 
 const INSTALLED: &str = r#"[
-    {"id": 1, "account": {"login": "alice"}, "suspended_at": null},
-    {"id": 2, "account": {"login": "Octo-Org"}, "suspended_at": null},
-    {"id": 3, "account": {"login": "gone"}, "suspended_at": "2026-12-01T00:00:00Z"},
-    {"id": 4, "account": {"slug": "some-enterprise"}}]"#;
+    {"id": 1, "account": {"login": "alice"}, "repository_selection": "all", "suspended_at": null},
+    {"id": 2, "account": {"login": "Octo-Org"}, "repository_selection": "selected", "suspended_at": null},
+    {"id": 3, "account": {"login": "gone"}, "repository_selection": "all", "suspended_at": "2026-12-01T00:00:00Z"},
+    {"id": 4, "account": {"slug": "some-enterprise"}, "repository_selection": "all"}]"#;
 
 fn github(server: &MockServer) -> GitHub {
     let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
@@ -74,6 +74,64 @@ fn each_owner_is_read_with_its_own_token_bought_once() {
     for mock in reads.iter().chain([&list, &t1, &t2]) {
         mock.assert();
     }
+}
+
+#[test]
+fn an_owner_on_a_later_page_of_installations_is_found() {
+    let server = MockServer::start();
+    let jwt = r"^Bearer [\w-]+\.[\w-]+\.[\w-]+$";
+    server.mock(|when, then| {
+        when.path("/app/installations")
+            .query_param_missing("page")
+            .header_matches("authorization", jwt);
+        then.status(200)
+            .header(
+                "link",
+                format!(
+                    r#"<{}>; rel="next""#,
+                    server.url("/app/installations?per_page=100&page=2")
+                ),
+            )
+            .body(INSTALLED);
+    });
+    server.mock(|when, then| {
+        when.path("/app/installations")
+            .query_param("page", "2")
+            .header_matches("authorization", jwt);
+        then.status(200).body(
+            r#"[{"id": 5, "account": {"login": "late"}, "repository_selection": "all",
+                "suspended_at": null}]"#,
+        );
+    });
+    token(&server, 5);
+    let read = release(&server, "late/a", "t5");
+    let repo = RepoName("late/a".into());
+    github(&server).latest_release(&repo).unwrap();
+    read.assert();
+}
+
+#[test]
+fn a_whole_owner_with_selected_repositories_is_a_warning() {
+    let server = MockServer::start();
+    installations(&server, INSTALLED);
+    token(&server, 1);
+    token(&server, 2);
+    server.mock(|when, then| {
+        when.method(POST).path("/graphql");
+        then.status(200).body(
+            r#"{"data": {"repositoryOwner": {"repositories": {
+                "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}}}"#,
+        );
+    });
+    let scope = ["octo-org/*", "alice/*"].map(String::from);
+    let got = github(&server).overview(&scope).unwrap();
+    assert_eq!(
+        got.warnings,
+        [
+            "octo-org/*: the GitHub App is installed on selected repositories only, so other \
+          private ones are missing"
+        ]
+    );
 }
 
 #[test]
@@ -146,13 +204,15 @@ fn what_an_app_cannot_do_is_a_clear_error() {
         "{e}"
     );
 
-    installations(&server, "[]");
     let repo = RepoName("alice/a".into());
-    let e = github(&server).latest_release(&repo).unwrap_err();
-    assert!(
-        e.to_string().contains("not installed on any account"),
-        "{e}"
-    );
+    let suspended = r#"[{"id": 3, "account": {"login": "alice"}, "repository_selection": "all",
+        "suspended_at": "2026-12-01T00:00:00Z"}]"#;
+    for none in ["[]", suspended] {
+        let server = MockServer::start();
+        installations(&server, none);
+        let e = github(&server).latest_release(&repo).unwrap_err();
+        assert!(matches!(e, ForgeError::NotInstalled), "{e}");
+    }
 
     let server = MockServer::start();
     server.mock(|when, then| {

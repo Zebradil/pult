@@ -262,7 +262,11 @@ pub fn report(
                     .libraries
                     .push(usage),
                 // Every later repository would fail the same way.
-                Err(e @ (ForgeError::Unauthorized(_) | ForgeError::RateLimited { .. })) => {
+                Err(
+                    e @ (ForgeError::Unauthorized(_)
+                    | ForgeError::NotInstalled
+                    | ForgeError::RateLimited { .. }),
+                ) => {
                     return Err(e).with_context(|| format!("scanning {}", repo.0));
                 }
                 Err(e) => {

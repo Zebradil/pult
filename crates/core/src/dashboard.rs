@@ -207,6 +207,7 @@ fn summary(e: &anyhow::Error) -> String {
     match e.chain().find_map(|c| c.downcast_ref::<ForgeError>()) {
         Some(ForgeError::Unauthorized(_)) => "the forge rejected the credentials".into(),
         Some(ForgeError::Forbidden(_)) => "the forge denied access".into(),
+        Some(e @ ForgeError::NotInstalled) => e.to_string(),
         Some(ForgeError::RateLimited { reset_at }) => match reset_at {
             Some(t) => format!("the forge's rate limit is exhausted until {t:.0}"),
             None => "the forge's rate limit is exhausted".into(),
@@ -518,6 +519,11 @@ mod tests {
     fn an_unknown_error_is_not_shown() {
         let e = anyhow::anyhow!("reading secret file /run/secrets/token");
         assert!(!summary(&e.context("resolving the token")).contains("/run"));
+        let e = anyhow::Error::from(ForgeError::NotInstalled).context("reading /run");
+        assert_eq!(
+            summary(&e),
+            "the app has no active installation on any account"
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use ureq::http::Response;
 use ureq::typestate::{WithBody, WithoutBody};
 use ureq::{Agent, Body, RequestBuilder};
 
-use crate::app::{AccessToken, App, Installation, Installations};
+use crate::app::{AccessToken, App, Coverage, Installation, Installations};
 
 pub(crate) const JSON: &str = "application/vnd.github+json";
 
@@ -78,12 +78,21 @@ impl Client {
     pub(crate) fn pages<T: DeserializeOwned>(
         &self,
         path: &str,
+        res: Response<Body>,
+    ) -> Result<Vec<T>> {
+        // GitHub's links name a repository by number, so the owner comes from `path`.
+        self.follow(path, &self.token(owner_of(path))?, res)
+    }
+
+    /// [`Client::pages`] with the token given.
+    fn follow<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &str,
         mut res: Response<Body>,
     ) -> Result<Vec<T>> {
         let mut items = Vec::new();
         let mut what = format!("GET {path}");
-        // GitHub's links name a repository by number, so the owner comes from `path`.
-        let token = self.token(owner_of(path))?;
         loop {
             let next = header(&res, "link").and_then(|h| next_link(&h));
             items.extend(decode::<Vec<T>>(&what, &mut res)?);
@@ -95,13 +104,13 @@ impl Client {
                 return Err(anyhow!("{what}: next page {next} is outside the API URL").into());
             }
             what = format!("GET {next}");
-            let req = headers(self.agent.get(&next), &token, JSON);
+            let req = headers(self.agent.get(&next), token, JSON);
             res = required(&what, check(&what, req.call())?)?;
         }
     }
 
-    /// POST a GraphQL query about `owner`'s repositories. The endpoint sits next to the REST root: `/graphql` on github.com,
-    /// `/api/graphql` beside `/api/v3` on GitHub Enterprise.
+    /// POST a GraphQL query about `owner`'s repositories. The endpoint sits next to the REST root:
+    /// `/graphql` on github.com, `/api/graphql` beside `/api/v3` on GitHub Enterprise.
     pub(crate) fn graphql(&self, owner: &str, body: &serde_json::Value) -> Result<Response<Body>> {
         let base = self.api_url.strip_suffix("/v3").unwrap_or(&self.api_url);
         let what = "POST graphql";
@@ -125,17 +134,21 @@ impl Client {
         check(&format!("{method} {path}"), res).map(drop)
     }
 
-    /// Whether the identity is meant to see the private repositories of `owner`: any user token,
-    /// but an App only where it is installed.
-    pub(crate) fn covers(&self, owner: &str) -> Result<bool> {
+    /// How much of `owner`'s private data the identity is meant to see.
+    pub(crate) fn coverage(&self, owner: &str) -> Result<Coverage> {
         let Auth::App(app, state) = &self.auth else {
-            return Ok(true);
+            return Ok(Coverage::Full);
         };
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(self
+        let found = self
             .installations(app, &mut state)?
             .iter()
-            .any(|i| i.account.login.eq_ignore_ascii_case(owner)))
+            .find(|i| i.account.login.eq_ignore_ascii_case(owner));
+        Ok(match found {
+            Some(i) if i.repository_selection == "all" => Coverage::Full,
+            Some(_) => Coverage::Selected,
+            None => Coverage::Public,
+        })
     }
 
     /// The token for a request about `owner`; `None` stands for an endpoint about the user.
@@ -154,7 +167,7 @@ impl Client {
             .iter()
             .find(|i| i.account.login.eq_ignore_ascii_case(owner))
             .or(all.first())
-            .ok_or_else(|| anyhow!("the GitHub App is not installed on any account"))?
+            .ok_or(ForgeError::NotInstalled)?
             .id;
         if let Some(token) = state.tokens.get(&id) {
             return Ok(token.clone());
@@ -170,7 +183,6 @@ impl Client {
     }
 
     /// The App's active installations, asked for once.
-    // shortcut: one page of 100; follow the links once an App is installed on more accounts.
     fn installations<'a>(
         &self,
         app: &App,
@@ -181,8 +193,8 @@ impl Client {
             let what = format!("GET {path}");
             let jwt = app.jwt(Timestamp::now())?;
             let req = headers(self.agent.get(self.url(path)), &jwt, JSON);
-            let mut res = required(&what, check(&what, req.call())?)?;
-            let mut all: Vec<Installation> = decode(&what, &mut res)?;
+            let res = required(&what, check(&what, req.call())?)?;
+            let mut all: Vec<Installation> = self.follow(path, &jwt, res)?;
             all.retain(|i| i.suspended_at.is_none());
             state.known = Some(all);
         }
@@ -284,5 +296,20 @@ mod tests {
             Some("https://api.github.com/x?page=2")
         );
         assert_eq!(next_link(r#"<https://a/x?page=1>; rel="prev""#), None);
+    }
+
+    #[test]
+    fn finds_the_owner_a_path_asks_about() {
+        for (path, owner) in [
+            ("/repos/Octo-Org/app/pulls?state=open", Some("Octo-Org")),
+            ("/repos/alice/app", Some("alice")),
+            ("/users/alice/repos?per_page=100", Some("alice")),
+            ("/users/alice?x=1", Some("alice")),
+            ("/user", None),
+            ("/user/repos?per_page=100", None),
+            ("/notifications/threads/1", None),
+        ] {
+            assert_eq!(owner_of(path), owner, "{path}");
+        }
     }
 }

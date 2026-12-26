@@ -90,7 +90,11 @@ scope = ["alice/*", "octo-org/*"]
 
 - `id` is the App's client ID or App ID; `private_key` is a secret reference to the PEM file GitHub hands out.
 - The App must be installed on every owner in `scope`. Each request uses the installation of the owner it asks about.
-  For an owner without one, or with a suspended one, only public data is read, and the dashboard says so.
+  For an owner without one, or with a suspended one, another installation reads the public data, and the dashboard warns
+  that private data is missing. It also warns about an `owner/*` entry when that owner installed the App on selected
+  repositories only.
+- Without any active installation the App has no token at all, not even for public data: the refresh fails, the rows of
+  the last one stay, and the dashboard names this reason.
 - `pult serve` needs these repository permissions, all read-only: Checks, Commit statuses, Contents, Metadata and
   Pull requests.
 - An App has no inbox and no user, so `sync`, `owners generate` and the `owner/*` entries of `adoption` need a
