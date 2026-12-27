@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
 use pult_core::domain::RepoName;
-use pult_core::forge::{BranchHead, BranchWrite, Result};
+use pult_core::forge::{BranchHead, BranchWrite, ForgeError, Result};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -93,6 +93,8 @@ struct ClosedPull {
 
 #[derive(Deserialize)]
 struct Pull {
+    #[serde(default)]
+    state: String,
     /// `null` while GitHub computes it.
     mergeable: Option<bool>,
 }
@@ -174,7 +176,15 @@ fn move_branch(
         "afterOid": after,
         "force": true,
     }]);
-    ask::<serde_json::Value>(client, repo, UPDATE_REFS, json!({"id": id, "refs": refs})).map(drop)
+    let variables = json!({"id": id, "refs": refs});
+    match ask::<serde_json::Value>(client, repo, UPDATE_REFS, variables) {
+        Ok(_) => Ok(()),
+        // GitHub calls a moved branch "something went wrong".
+        Err(ForgeError::Other(e)) => Err(e
+            .context(format!("{branch} was not written, it may have moved"))
+            .into()),
+        Err(e) => Err(e),
+    }
 }
 
 fn head(client: &Client, repo: &RepoName, branch: &str) -> Result<Option<String>> {
@@ -287,8 +297,14 @@ pub(crate) fn edit_pull(
 }
 
 pub(crate) fn close_pull(client: &Client, repo: &RepoName, number: u64) -> Result<()> {
-    client.patch_json(
-        &format!("{}/pulls/{number}", base(repo)),
-        &json!({"state": "closed"}),
-    )
+    let url = format!("{}/pulls/{number}", base(repo));
+    let Err(e) = client.patch_json(&url, &json!({"state": "closed"})) else {
+        return Ok(());
+    };
+    // Deleting its branch makes GitHub close a pull request too. A change in that moment is a 422.
+    std::thread::sleep(Duration::from_secs(1));
+    match client.get_json::<Pull>(&url)? {
+        Some(p) if p.state == "closed" => Ok(()),
+        _ => Err(e),
+    }
 }

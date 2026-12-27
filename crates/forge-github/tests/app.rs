@@ -394,7 +394,11 @@ fn a_branch_is_deleted_only_at_the_expected_commit() {
     let refused = r#"{"data": {"updateRefs": null}, "errors": [{"message": "ref has moved"}]}"#;
     moves(&server, "old", ZERO, refused);
     let e = bot(&server).delete_branch(&repo, "pult/x", "old");
-    assert!(e.unwrap_err().to_string().contains("ref has moved"));
+    let e = format!("{:#}", anyhow::Error::from(e.unwrap_err()));
+    assert!(
+        e.contains("may have moved") && e.contains("ref has moved"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -427,6 +431,17 @@ fn opens_and_closes_pull_requests() {
     });
     github.close_pull(&repo, 5).unwrap();
     closed.assert();
+    // GitHub rejects closing pull request 6, which went with its branch, and 7 for another reason.
+    for (number, state) in [(6, "closed"), (7, "open")] {
+        let path = format!("/repos/alice/a/pulls/{number}");
+        server.mock(|when, then| {
+            when.method(httpmock::Method::PATCH).path(&path);
+            then.status(422);
+        });
+        let body = format!(r#"{{"state": "{state}", "mergeable": null}}"#);
+        answer(&server, &path, body);
+        assert_eq!(github.close_pull(&repo, number).is_ok(), state == "closed");
+    }
 }
 
 #[test]
