@@ -2,7 +2,7 @@
 
 use httpmock::prelude::*;
 use pult_core::domain::RepoName;
-use pult_core::forge::{Forge, OpenPull, Repository};
+use pult_core::forge::{Forge, OpenPull, Release, RepoFile, Repository};
 use pult_forge_github::GitHub;
 
 const SHA: &str = "2222222222222222222222222222222222222222";
@@ -49,6 +49,7 @@ fn repositories_of_an_owner_merge_affiliated_and_public() {
     let r = |name: &str, archived| Repository {
         name: repo(name),
         archived,
+        fork: false,
     };
     assert_eq!(
         github(&server).repositories("Octo-Org").unwrap(),
@@ -74,7 +75,8 @@ fn repository_lookup_reads_archived() {
         gh.repository(&repo("example/gone")).unwrap(),
         Some(Repository {
             name: repo("example/gone"),
-            archived: true
+            archived: true,
+            fork: false,
         })
     );
     assert_eq!(gh.repository(&repo("example/none")).unwrap(), None);
@@ -268,4 +270,76 @@ fn tag_commit_stops_after_five_tag_objects() {
         .unwrap_err();
     assert!(e.to_string().contains("nests too deep"), "{e}");
     tag.assert_calls(4);
+}
+
+#[test]
+fn files_reads_the_wanted_regular_files() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/example/app/git/trees/HEAD")
+            .query_param("recursive", "1");
+        then.status(200).body(
+            r#"{"truncated": false, "tree": [
+                {"path": ".github", "mode": "040000"},
+                {"path": ".github/a b.yml", "mode": "100644"},
+                {"path": ".github/link.yml", "mode": "120000"},
+                {"path": "README.md", "mode": "100644"}]}"#,
+        );
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/example/app/contents/.github/a%20b.yml")
+            .header("Accept", "application/vnd.github.raw+json");
+        then.status(200).body("on: push\n");
+    });
+    let files = github(&server)
+        .files(&repo("example/app"), &|p| p.ends_with(".yml"))
+        .unwrap();
+    let expected = RepoFile {
+        path: ".github/a b.yml".into(),
+        text: "on: push\n".into(),
+    };
+    assert_eq!(files, [expected], "no symlink, no unwanted file");
+}
+
+#[test]
+fn files_of_an_empty_repository_and_of_a_cut_list() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.path("/repos/example/empty/git/trees/HEAD");
+        then.status(409)
+            .body(r#"{"message": "Git Repository is empty."}"#);
+    });
+    server.mock(|when, then| {
+        when.path("/repos/example/huge/git/trees/HEAD");
+        then.status(200).body(r#"{"truncated": true, "tree": []}"#);
+    });
+    let gh = github(&server);
+    assert_eq!(gh.files(&repo("example/empty"), &|_| true).unwrap(), []);
+    assert!(gh.files(&repo("example/huge"), &|_| true).is_err());
+    assert!(gh.files(&repo("example/gone"), &|_| true).is_err());
+}
+
+#[test]
+fn releases_leaves_out_drafts_and_prereleases() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.path("/repos/example/lib/releases");
+        then.status(200).body(
+            r#"[{"tag_name": "v3", "draft": true, "prerelease": false, "published_at": null},
+                {"tag_name": "v2", "draft": false, "prerelease": true, "published_at": "2026-12-02T00:00:00Z"},
+                {"tag_name": "v1", "draft": false, "prerelease": false, "published_at": "2026-12-01T00:00:00Z"}]"#,
+        );
+    });
+    let gh = github(&server);
+    let expected = Release {
+        tag: "v1".into(),
+        published_at: "2026-12-01T00:00:00Z".parse().unwrap(),
+    };
+    assert_eq!(
+        gh.releases(&repo("example/lib")).unwrap(),
+        Some(vec![expected])
+    );
+    assert_eq!(gh.releases(&repo("example/gone")).unwrap(), None);
 }

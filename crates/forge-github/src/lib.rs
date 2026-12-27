@@ -10,7 +10,9 @@ mod repos;
 mod runs;
 
 use pult_core::domain::{Permission, PullFacts, RepoName, Team, Thread, ThreadId, WorkflowRun};
-use pult_core::forge::{Forge, OpenPull, Overview, Poll, PollCursor, Repository, Result};
+use pult_core::forge::{
+    Forge, OpenPull, Overview, Poll, PollCursor, Release, RepoFile, Repository, Result,
+};
 
 use crate::app::App;
 use crate::client::{Auth, Client};
@@ -93,6 +95,14 @@ impl Forge for GitHub {
 
     fn latest_release(&self, repo: &RepoName) -> Result<Option<String>> {
         adoption::latest_release(&self.client, repo)
+    }
+
+    fn files(&self, repo: &RepoName, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+        adoption::files(&self.client, repo, wanted)
+    }
+
+    fn releases(&self, repo: &RepoName) -> Result<Option<Vec<Release>>> {
+        adoption::releases(&self.client, repo)
     }
 
     fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {

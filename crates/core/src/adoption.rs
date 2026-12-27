@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::ForgeProvider;
 use crate::config::Config;
 use crate::domain::{ConnectionId, RepoName};
-use crate::forge::{self, Forge, ForgeError, OpenPull};
+use crate::forge::{self, Forge, OpenPull};
 use crate::owners;
 
 #[derive(Deserialize)]
@@ -232,7 +232,7 @@ pub fn report(
             .latest_release(&lib.repo)
             .with_context(|| format!("reading the latest release of {}", lib.repo.0))?;
         if !scopes.contains_key(&conn) {
-            let scope = in_scope(forge, &config.connections[&conn].scope)
+            let scope = in_scope(forge, &config.connections[&conn].scope, true)
                 .with_context(|| format!("listing the repositories of connection {}", conn.0))?;
             scopes.insert(conn.clone(), scope);
         }
@@ -261,12 +261,7 @@ pub fn report(
                     })
                     .libraries
                     .push(usage),
-                // Every later repository would fail the same way.
-                Err(
-                    e @ (ForgeError::Unauthorized(_)
-                    | ForgeError::NotInstalled
-                    | ForgeError::RateLimited { .. }),
-                ) => {
+                Err(e) if e.ends_scan() => {
                     return Err(e).with_context(|| format!("scanning {}", repo.0));
                 }
                 Err(e) => {
@@ -380,12 +375,22 @@ pub(crate) fn connection(config: &Config, lib: &Library) -> Result<ConnectionId>
     }
 }
 
-/// Repositories matching `scope`, archived ones dropped.
-fn in_scope(forge: &dyn Forge, scope: &[String]) -> forge::Result<Vec<RepoName>> {
+/// Repositories matching `scope`, archived ones dropped; without `forks`, an `owner/*` entry leaves
+/// out the owner's forks too.
+pub(crate) fn in_scope(
+    forge: &dyn Forge,
+    scope: &[String],
+    forks: bool,
+) -> forge::Result<Vec<RepoName>> {
     let mut found = Vec::new();
     for pattern in scope {
         match pattern.strip_suffix("/*") {
-            Some(owner) => found.extend(forge.repositories(owner)?),
+            Some(owner) => found.extend(
+                forge
+                    .repositories(owner)?
+                    .into_iter()
+                    .filter(|r| forks || !r.fork),
+            ),
             None => found.extend(forge.repository(&RepoName(pattern.clone()))?),
         }
     }
@@ -397,7 +402,7 @@ fn in_scope(forge: &dyn Forge, scope: &[String]) -> forge::Result<Vec<RepoName>>
 }
 
 /// Sorted case-insensitively, names that differ only in case kept once.
-fn sort_dedup(repos: &mut Vec<RepoName>) {
+pub(crate) fn sort_dedup(repos: &mut Vec<RepoName>) {
     repos.sort_by_key(|r| r.0.to_ascii_lowercase());
     repos.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
 }
@@ -419,7 +424,7 @@ fn release_prs(repo: &RepoName, open: &[OpenPull]) -> Vec<OpenPull> {
 mod tests {
     use super::*;
     use crate::config::{Connection, ForgeKind};
-    use crate::forge::Repository;
+    use crate::forge::{ForgeError, Repository};
     use crate::secret::SecretRef;
     use crate::testing::{Call, FakeForge};
 
@@ -541,6 +546,7 @@ mod tests {
         let r = |name: &str, archived| Repository {
             name: repo(name),
             archived,
+            fork: false,
         };
         fake.repositories = vec![
             r("example/lib", false),

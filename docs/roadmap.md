@@ -18,6 +18,8 @@ milestone: [architecture.md §2](architecture.md#2-modules-and-ownership); how a
 | M8 | v1.1 adoption view: `adoption.toml`, `Forge` adoption methods and GitHub impl, workflow scan, versions, Renovate and release PRs, output, `--json` | §2.6, §12 | M2, M4 | 3 | done |
 | M7 | TUI: inbox and triage views over the command/query API | §11 | M5, M6 | 4 | done |
 | M9 | Repository dashboard: GraphQL overview, stored snapshot, `pult serve` with a read-only page | §13 | M8 | 5 | done |
+| M10 | Dependency bot, plan: `deps.toml` with overrides per repository, `uses:` references, releases with a minimum age, `pult deps` (read-only) | §2.7, §14 | M8 | 6 | done |
+| M11 | Dependency bot, pull requests: open, update and close them with the bot's own GitHub App | §14 | M10 | 7 | planned |
 
 Waves: wave 1 runs M1, M2 and M3 in parallel on the M0 skeleton; wave 2 is M4 alone; wave 3 runs M5, M6 and M8 in
 parallel; wave 4 is M7.

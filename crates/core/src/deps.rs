@@ -1,0 +1,940 @@
+//! `pult deps` (docs/spec.md §14): `deps.toml` (§2.7), the `uses:` references of each repository
+//! and the pull requests that would update them. Read-only: nothing is stored or written.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::{LazyLock, Mutex};
+
+use anyhow::{Context as _, Result, bail, ensure};
+use jiff::{SignedDuration, Timestamp};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
+
+use crate::adoption;
+use crate::api::ForgeProvider;
+use crate::config::Config;
+use crate::domain::{ConnectionId, RepoName};
+use crate::forge::{self, Forge, ForgeError, Release, RepoFile};
+use crate::owners;
+
+/// A repository's own settings, read from its default branch (§2.7).
+const REPO_SETTINGS: &str = ".pult/deps.toml";
+
+/// Repositories and packages read at the same time.
+const WORKERS: usize = 8;
+
+/// The settings that apply to one repository (§2.7).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[serde(default = "week")]
+    minimum_age_days: u32,
+    #[serde(default)]
+    groups: BTreeMap<String, Group>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Group {
+    packages: Vec<String>,
+    minimum_age_days: Option<u32>,
+}
+
+fn week() -> u32 {
+    7
+}
+
+impl Settings {
+    fn new(table: Table) -> Result<Self> {
+        let settings: Self = Value::Table(table).try_into()?;
+        let mut seen: HashMap<String, &str> = HashMap::new();
+        for (name, group) in &settings.groups {
+            ensure!(
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                "groups: {name:?} may hold only a-z, 0-9 and `-`, because it names a branch"
+            );
+            for p in &group.packages {
+                ensure!(
+                    p == "*" || owners::valid_pattern(p),
+                    "groups.{name}.packages: {p:?} is not `*`, `owner/*` or `owner/repo`"
+                );
+                if let Some(other) = seen.insert(p.to_ascii_lowercase(), name) {
+                    bail!("groups.{name}.packages: {p:?} is already in group {other:?}");
+                }
+            }
+        }
+        Ok(settings)
+    }
+
+    /// The group whose pattern names `package` most precisely.
+    fn group(&self, package: &str) -> Option<(&str, &Group)> {
+        let precision = |p: &String| match p.as_str() {
+            "*" => Some(0),
+            p if !owners::matches(p, package) => None,
+            p if p.ends_with("/*") => Some(1),
+            _ => Some(2),
+        };
+        self.groups
+            .iter()
+            .filter_map(|(n, g)| Some((g.packages.iter().filter_map(precision).max()?, n, g)))
+            .max_by_key(|(precision, ..)| *precision)
+            .map(|(_, n, g)| (n.as_str(), g))
+    }
+}
+
+/// `deps.toml` of the config directory, checked; empty when there is none.
+fn load_default(config_dir: &Path) -> Result<Table> {
+    let path = config_dir.join("deps.toml");
+    let text = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        other => other.with_context(|| format!("reading {}", path.display()))?,
+    };
+    let table = || -> Result<Table> {
+        let table: Table = toml::from_str(&text)?;
+        Settings::new(table.clone())?;
+        Ok(table)
+    };
+    table().with_context(|| format!("in {}", path.display()))
+}
+
+/// A repository's file replaces the default one, unless it says `extends = "default"`.
+fn settings(default: &Table, own: Option<&str>) -> Result<Settings> {
+    let Some(text) = own else {
+        return Settings::new(default.clone());
+    };
+    let parse = || {
+        let mut own: Table = toml::from_str(text)?;
+        match own.remove("extends") {
+            None => Settings::new(own),
+            Some(Value::String(s)) if s == "default" => {
+                let mut merged = default.clone();
+                merge(&mut merged, own);
+                Settings::new(merged)
+            }
+            Some(other) => bail!("extends: {other} is not \"default\""),
+        }
+    };
+    parse().with_context(|| format!("in {REPO_SETTINGS}"))
+}
+
+/// `over` on top of `base`: tables merge key by key, any other value is replaced.
+fn merge(base: &mut Table, over: Table) {
+    for (key, value) in over {
+        match (base.get_mut(&key), value) {
+            (Some(Value::Table(base)), Value::Table(over)) => merge(base, over),
+            (_, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
+/// Where a reference stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Place {
+    /// Path in the repository.
+    pub file: String,
+    /// Line, from 1.
+    pub line: usize,
+}
+
+/// What a `uses:` line pins: `owner/repo[/path]@<sha> # <tag>` or `owner/repo[/path]@<tag>`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Pin {
+    package: RepoName,
+    /// Commit, lowercase; `None` when the line names only a tag or a branch.
+    sha: Option<String>,
+    /// Tag, or whatever stands in its place; empty for a commit without a comment.
+    tag: String,
+}
+
+/// Whether `path` can hold `uses:` lines: a workflow, or an action's own file.
+fn is_action_file(path: &str) -> bool {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    match dir {
+        ".github/workflows" => name.ends_with(".yml") || name.ends_with(".yaml"),
+        _ if dir.is_empty() || dir.starts_with(".github/actions/") => {
+            name == "action.yml" || name == "action.yaml"
+        }
+        _ => false,
+    }
+}
+
+/// The pins in `files`, each with every place it stands. Local actions and `docker://` images have
+/// no `owner/repo@` and never match.
+// shortcut: a `uses:` line inside a block scalar matches too; parse the YAML once pult edits files.
+fn pins(files: &[RepoFile]) -> BTreeMap<Pin, Vec<Place>> {
+    static USES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"^\s*(?:-\s+)?["']?uses["']?\s*:\s*["']?([\w-]+/[\w.-]+)(?:/[^@\s"']*)?@([^\s"'#]+)["']?\s*(?:#\s*(\S+))?"#,
+        )
+        .expect("valid pattern")
+    });
+    let mut found: BTreeMap<Pin, Vec<Place>> = BTreeMap::new();
+    for file in files {
+        for (i, line) in file.text.lines().enumerate() {
+            let Some(c) = USES.captures(line) else {
+                continue;
+            };
+            let is_sha = c[2].len() == 40 && c[2].bytes().all(|b| b.is_ascii_hexdigit());
+            let pin = Pin {
+                package: RepoName(c[1].to_ascii_lowercase()),
+                sha: is_sha.then(|| c[2].to_ascii_lowercase()),
+                tag: match is_sha {
+                    true => c.get(3).map_or("", |m| m.as_str()).to_owned(),
+                    false => c[2].to_owned(),
+                },
+            };
+            found.entry(pin).or_default().push(Place {
+                file: file.path.clone(),
+                line: i + 1,
+            });
+        }
+    }
+    found
+}
+
+/// `1`, `v1`, `v1.2` or `v1.2.3` as numbers; anything else is not a version.
+fn numbers(tag: &str) -> Option<Vec<u64>> {
+    let parts: Option<Vec<u64>> = tag
+        .strip_prefix('v')
+        .unwrap_or(tag)
+        .split('.')
+        .map(|p| p.parse().ok())
+        .collect();
+    parts.filter(|p| p.len() <= 3)
+}
+
+type Version = [u64; 3];
+
+fn version(tag: &str) -> Option<Version> {
+    numbers(tag)?.try_into().ok()
+}
+
+/// How far an update goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// The first number changes.
+    Major,
+    /// The second number changes.
+    Minor,
+    /// The third number changes.
+    Patch,
+    /// The version stays, its commit is added; a moving tag such as `v4` becomes the release it
+    /// points at.
+    Pin,
+}
+
+/// One dependency's change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Update {
+    /// `owner/name` of the action's repository, lowercase.
+    pub package: RepoName,
+    /// Tag in use.
+    pub from: String,
+    /// New tag.
+    pub to: String,
+    /// Commit of the new tag.
+    pub sha: String,
+    /// How far it goes.
+    pub kind: Kind,
+    /// Lines to change.
+    pub places: Vec<Place>,
+}
+
+/// A pull request the bot would keep open.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct PlannedPull {
+    /// Its head branch (§14.4).
+    pub branch: String,
+    /// What it changes, sorted by package.
+    pub updates: Vec<Update>,
+}
+
+/// Something about a dependency the user should know: no update is possible, or not yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Note {
+    /// `owner/name` of the action's repository, lowercase.
+    pub package: RepoName,
+    /// What about it.
+    pub text: String,
+}
+
+/// The plan for one repository.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct RepoPlan {
+    /// Connection the repository is read through.
+    pub connection: ConnectionId,
+    /// `owner/name`.
+    pub repo: RepoName,
+    /// Pull requests, sorted by branch.
+    pub pulls: Vec<PlannedPull>,
+    /// Sorted by package.
+    pub notes: Vec<Note>,
+    /// Why there is no plan; `pulls` and `notes` are empty then.
+    pub error: Option<String>,
+}
+
+/// A stable release, newest version first in [`Releases`].
+struct Stable {
+    version: Version,
+    tag: String,
+    published_at: Timestamp,
+}
+
+type Releases = Result<Vec<Stable>, String>;
+
+fn stable(releases: Vec<Release>) -> Vec<Stable> {
+    let mut stable: Vec<Stable> = releases
+        .into_iter()
+        .filter_map(|r| {
+            Some(Stable {
+                version: version(&r.tag)?,
+                tag: r.tag,
+                published_at: r.published_at,
+            })
+        })
+        .collect();
+    stable.sort_by_key(|r| std::cmp::Reverse(r.version));
+    stable
+}
+
+/// A release to update to.
+struct Target {
+    kind: Kind,
+    tag: String,
+    sha: String,
+}
+
+/// What to do about one pin (§14.3): at most one update inside the major version in use and one to
+/// a later major version, and notes.
+fn updates_of(
+    pin: &Pin,
+    releases: &[Stable],
+    published_until: Timestamp,
+    commit: &dyn Fn(&str) -> forge::Result<Option<String>>,
+) -> forge::Result<(Vec<Target>, Vec<String>)> {
+    let mut notes = Vec::new();
+    let Some(parts) = numbers(&pin.tag) else {
+        let what = match pin.tag.as_str() {
+            "" => "pinned to a commit without a version".to_owned(),
+            tag => format!("follows `{tag}`, which is not a version"),
+        };
+        return Ok((vec![], vec![what]));
+    };
+    if releases.is_empty() {
+        return Ok((vec![], vec!["publishes no releases".to_owned()]));
+    }
+    let (current, tag) = match version(&pin.tag) {
+        Some(v) => {
+            if pin.sha.is_some() && pin.sha != commit(&pin.tag)? {
+                notes.push(format!("the pinned commit is not the one of `{}`", pin.tag));
+            }
+            (v, Some(pin.tag.as_str()))
+        }
+        // `v4` does not say which v4; the commit does.
+        None => {
+            let sha = match &pin.sha {
+                Some(sha) => Some(sha.clone()),
+                None => commit(&pin.tag)?,
+            };
+            let mut found = None;
+            for r in releases.iter().filter(|r| r.version.starts_with(&parts)) {
+                if sha.is_some() && commit(&r.tag)? == sha {
+                    found = Some((r.version, Some(r.tag.as_str())));
+                    break;
+                }
+            }
+            found.unwrap_or_else(|| {
+                notes.push(format!("the commit behind `{}` is not a release", pin.tag));
+                // Nothing with the same first number may replace it: that could be a step back.
+                ([parts[0], u64::MAX, u64::MAX], None)
+            })
+        }
+    };
+
+    let old_enough = |r: &&Stable| r.published_at <= published_until;
+    let inside = releases
+        .iter()
+        .filter(old_enough)
+        .find(|r| r.version[0] == current[0] && r.version > current);
+    let beyond = releases
+        .iter()
+        .filter(old_enough)
+        .find(|r| r.version[0] > current[0]);
+
+    let mut updates = Vec::new();
+    let mut add = |kind, tag: &str| -> forge::Result<()> {
+        match commit(tag)? {
+            Some(sha) => updates.push(Target {
+                kind,
+                tag: tag.to_owned(),
+                sha,
+            }),
+            None => notes.push(format!("release `{tag}` has no tag")),
+        }
+        Ok(())
+    };
+    match (inside, tag) {
+        (Some(r), _) if r.version[1] != current[1] => add(Kind::Minor, &r.tag)?,
+        (Some(r), _) => add(Kind::Patch, &r.tag)?,
+        (None, Some(tag)) if pin.sha.is_none() => add(Kind::Pin, tag)?,
+        (None, _) => {}
+    }
+    if let Some(r) = beyond {
+        add(Kind::Major, &r.tag)?;
+    }
+
+    let best = beyond.or(inside).map_or(current, |r| r.version);
+    if let Some(r) = releases.first().filter(|r| r.version > best) {
+        let day = r.published_at.strftime("%Y-%m-%d");
+        notes.push(format!("`{}` of {day} is too new", r.tag));
+    }
+    Ok((updates, notes))
+}
+
+/// Commits by lowercase package and tag, so each is asked for once.
+type Commits = Mutex<HashMap<(String, String), Option<String>>>;
+
+/// The pull requests and notes for one repository's `pins`.
+fn plan(
+    forge: &dyn Forge,
+    settings: &Settings,
+    pins: &BTreeMap<Pin, Vec<Place>>,
+    releases: &HashMap<String, Releases>,
+    commits: &Commits,
+    now: Timestamp,
+) -> Result<(Vec<PlannedPull>, Vec<Note>)> {
+    let mut pulls: BTreeMap<String, Vec<Update>> = BTreeMap::new();
+    let mut notes = Vec::new();
+    for (pin, places) in pins {
+        let package = &pin.package;
+        let mut note = |text| {
+            let package = package.clone();
+            let note = Note { package, text };
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        };
+        let releases = match &releases[&package.0] {
+            Ok(releases) => releases,
+            Err(e) => {
+                note(e.clone());
+                continue;
+            }
+        };
+        let group = settings.group(&package.0);
+        let days = group
+            .and_then(|(_, g)| g.minimum_age_days)
+            .unwrap_or(settings.minimum_age_days);
+        let until = now
+            .checked_sub(SignedDuration::from_hours(24 * i64::from(days)))
+            .context("minimum_age_days reaches back too far")?;
+        let commit = |tag: &str| {
+            let key = (package.0.clone(), tag.to_owned());
+            if let Some(known) = commits.lock().expect("no panic under the lock").get(&key) {
+                return Ok(known.clone());
+            }
+            let found = forge
+                .tag_commit(package, tag)?
+                .map(|c| c.to_ascii_lowercase());
+            commits
+                .lock()
+                .expect("no panic under the lock")
+                .insert(key, found.clone());
+            Ok(found)
+        };
+        let (updates, texts) = updates_of(pin, releases, until, &commit)
+            .with_context(|| format!("reading the tags of {}", package.0))?;
+        texts.into_iter().for_each(&mut note);
+        for Target { kind, tag, sha } in updates {
+            let part = match kind {
+                Kind::Major => "major",
+                _ => "non-major",
+            };
+            let branch = match group {
+                Some((name, _)) => format!("pult/group/{name}/{part}"),
+                None => format!("pult/package/{}/{part}", package.0),
+            };
+            pulls.entry(branch).or_default().push(Update {
+                package: package.clone(),
+                from: pin.tag.clone(),
+                to: tag,
+                sha,
+                kind,
+                places: places.clone(),
+            });
+        }
+    }
+    let pulls = pulls
+        .into_iter()
+        .map(|(branch, updates)| PlannedPull { branch, updates })
+        .collect();
+    Ok((pulls, notes))
+}
+
+/// `f` over `items`, up to [`WORKERS`] at a time, results in order.
+fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let f = &f;
+    items
+        .chunks(WORKERS)
+        .flat_map(|chunk| {
+            std::thread::scope(|s| {
+                let calls: Vec<_> = chunk.iter().map(|item| s.spawn(move || f(item))).collect();
+                calls
+                    .into_iter()
+                    .map(|c| c.join().expect("a forge call panicked"))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect()
+}
+
+/// `result`, unless its error would hit every later call too; such an error ends the run.
+fn or_message<T>(result: Result<T>) -> Result<Result<T, String>> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(e)
+            if e.chain().any(|c| {
+                c.downcast_ref::<ForgeError>()
+                    .is_some_and(ForgeError::ends_scan)
+            }) =>
+        {
+            Err(e)
+        }
+        Err(e) => Ok(Err(format!("{e:#}"))),
+    }
+}
+
+/// The plans of every repository in the connections' scope that uses an action, sorted by
+/// connection and name. `only` narrows the scope to the repositories it names.
+pub fn report(
+    config: &Config,
+    config_dir: &Path,
+    connections: &[ConnectionId],
+    only: &[RepoName],
+    forges: &dyn ForgeProvider,
+    now: Timestamp,
+) -> Result<Vec<RepoPlan>> {
+    let default = load_default(config_dir)?;
+    let mut plans = Vec::new();
+    let mut unknown: Vec<&RepoName> = only.iter().collect();
+    for conn in connections {
+        let forge = forges.forge(conn)?;
+        let mut repos = adoption::in_scope(forge, &config.connections[conn].scope, false)
+            .with_context(|| format!("listing the repositories of connection {}", conn.0))?;
+        adoption::sort_dedup(&mut repos);
+        if !only.is_empty() {
+            repos.retain(|r| only.iter().any(|o| o.0.eq_ignore_ascii_case(&r.0)));
+            unknown.retain(|o| !repos.iter().any(|r| o.0.eq_ignore_ascii_case(&r.0)));
+        }
+
+        let read = |repo: &RepoName| -> Result<_> {
+            let files = forge.files(repo, &|p| p == REPO_SETTINGS || is_action_file(p))?;
+            let own = files.iter().find(|f| f.path == REPO_SETTINGS);
+            Ok((
+                settings(&default, own.map(|f| f.text.as_str()))?,
+                pins(&files),
+            ))
+        };
+        let read = parallel(&repos, read)
+            .into_iter()
+            .map(or_message)
+            .collect::<Result<Vec<_>>>()
+            .context("reading the repositories")?;
+
+        let mut packages: Vec<RepoName> = read
+            .iter()
+            .flatten()
+            .flat_map(|(_, pins)| pins.keys().map(|p| p.package.clone()))
+            .collect();
+        packages.sort_by(|a, b| a.0.cmp(&b.0));
+        packages.dedup();
+        let releases = parallel(&packages, |p| {
+            Ok(match forge.releases(p)? {
+                Some(releases) => stable(releases),
+                None => bail!("not found, or not readable"),
+            })
+        })
+        .into_iter()
+        .map(or_message)
+        .collect::<Result<Vec<_>>>()
+        .context("reading releases")?;
+        let releases: HashMap<String, Releases> =
+            packages.into_iter().map(|p| p.0).zip(releases).collect();
+
+        let commits = Commits::default();
+        let work: Vec<_> = repos.into_iter().zip(read).collect();
+        let planned = parallel(&work, |(_, read)| match read {
+            Ok((settings, pins)) => {
+                or_message(plan(forge, settings, pins, &releases, &commits, now))
+            }
+            Err(e) => Ok(Err(e.clone())),
+        });
+        for ((repo, read), planned) in work.into_iter().zip(planned) {
+            if read.is_ok_and(|(_, pins)| pins.is_empty()) {
+                continue;
+            }
+            let (pulls, notes, error) = match planned? {
+                Ok((pulls, notes)) => (pulls, notes, None),
+                Err(e) => (vec![], vec![], Some(e)),
+            };
+            plans.push(RepoPlan {
+                connection: conn.clone(),
+                repo,
+                pulls,
+                notes,
+                error,
+            });
+        }
+    }
+    if let Some(repo) = unknown.first() {
+        bail!("{} is in no selected connection's scope", repo.0);
+    }
+    Ok(plans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Connection, ForgeKind};
+    use crate::forge::Repository;
+    use crate::secret::SecretRef;
+    use crate::testing::{Call, FakeForge};
+
+    const NOW: &str = "2026-12-27T00:00:00Z";
+    const DEFAULT: &str = r#"
+        [groups.actions]
+        packages = ["*"]
+        [groups.own]
+        packages = ["alice/*"]
+        minimum_age_days = 0
+    "#;
+
+    fn repo(s: &str) -> RepoName {
+        RepoName(s.to_owned())
+    }
+
+    fn sha(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn file(path: &str, text: &str) -> RepoFile {
+        RepoFile {
+            path: path.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+
+    /// `example/app` with one workflow. `releases`: package, tag, the digit its commit is made of,
+    /// publish date.
+    fn forge(workflow: &str, releases: &[(&str, &str, char, &str)]) -> FakeForge {
+        let mut forge = FakeForge::default();
+        forge.repositories.push(Repository {
+            name: repo("example/app"),
+            archived: false,
+            fork: false,
+        });
+        forge.files.insert(
+            repo("example/app"),
+            vec![file(".github/workflows/ci.yml", workflow)],
+        );
+        for (package, tag, commit, day) in releases {
+            let release = Release {
+                tag: tag.to_string(),
+                published_at: format!("{day}T00:00:00Z").parse().unwrap(),
+            };
+            let package = repo(package);
+            forge
+                .tags
+                .insert((package.clone(), tag.to_string()), sha(*commit));
+            forge.all_releases.entry(package).or_default().push(release);
+        }
+        forge
+    }
+
+    fn try_report(forge: &FakeForge, default: &str, only: &[&str]) -> Result<Vec<RepoPlan>> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("deps.toml"), default).unwrap();
+        let conn = ConnectionId("github".into());
+        let connection = Connection {
+            forge: ForgeKind::Github,
+            api_url: "http://unused".into(),
+            token: Some(SecretRef::Env("UNUSED".into())),
+            app: None,
+            scope: vec!["example/*".into()],
+        };
+        let config = Config {
+            connections: [(conn.clone(), connection)].into(),
+        };
+        let only: Vec<RepoName> = only.iter().map(|r| repo(r)).collect();
+        let now = NOW.parse().unwrap();
+        report(&config, dir.path(), &[conn], &only, forge, now)
+    }
+
+    /// The plan of the only repository, one line per update and note.
+    fn lines(forge: &FakeForge) -> Vec<String> {
+        let plans = try_report(forge, DEFAULT, &[]).unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].error, None);
+        let updates = plans[0].pulls.iter().flat_map(|p| {
+            p.updates.iter().map(|u| {
+                let branch = p.branch.trim_start_matches("pult/");
+                let sha = &u.sha[..1];
+                format!(
+                    "{branch}: {} {} {} {sha} {:?}",
+                    u.package.0, u.from, u.to, u.kind
+                )
+            })
+        });
+        let notes = plans[0]
+            .notes
+            .iter()
+            .map(|n| format!("{}: {}", n.package.0, n.text));
+        updates.chain(notes).collect()
+    }
+
+    const TOOL: &[(&str, &str, char, &str)] = &[
+        ("octo-org/tool", "v2.0.0", '6', "2026-11-01"),
+        ("octo-org/tool", "v1.2.1", '4', "2026-12-26"),
+        ("octo-org/tool", "v1.2.0", '3', "2026-12-01"),
+        ("octo-org/tool", "v1.1.1", '2', "2026-11-01"),
+        ("octo-org/tool", "v1.1.0", '1', "2026-10-01"),
+    ];
+
+    #[test]
+    fn splits_major_from_the_rest_and_waits_for_the_minimum_age() {
+        let pinned = format!("- uses: octo-org/tool@{} # v1.1.0", sha('1'));
+        assert_eq!(
+            lines(&forge(&pinned, TOOL)),
+            [
+                "group/actions/major: octo-org/tool v1.1.0 v2.0.0 6 Major",
+                "group/actions/non-major: octo-org/tool v1.1.0 v1.2.0 3 Minor",
+            ],
+            "v1.2.1 is a day old"
+        );
+        // The same with one more week.
+        let old: Vec<_> = TOOL.iter().map(|r| (r.0, r.1, r.2, "2026-10-01")).collect();
+        let pinned = format!("- uses: octo-org/tool@{} # v1.2.0", sha('3'));
+        let non_major = &lines(&forge(&pinned, &old))[1];
+        assert!(non_major.ends_with("v1.2.0 v1.2.1 4 Patch"), "{non_major}");
+    }
+
+    #[test]
+    fn a_too_young_release_is_only_a_note() {
+        let pinned = format!("- uses: octo-org/tool@{} # v1.2.0", sha('3'));
+        assert_eq!(
+            lines(&forge(&pinned, &TOOL[1..])),
+            ["octo-org/tool: `v1.2.1` of 2026-12-26 is too new"]
+        );
+        // An own package waits for nothing.
+        let own = [
+            ("alice/kit", "v1.0.1", '2', "2026-12-26"),
+            ("alice/kit", "v1.0.0", '1', "2026-10-01"),
+        ];
+        let pinned = format!("- uses: alice/kit/.github/actions/x@{} # v1.0.0", sha('1'));
+        assert_eq!(
+            lines(&forge(&pinned, &own)),
+            ["group/own/non-major: alice/kit v1.0.0 v1.0.1 2 Patch"]
+        );
+    }
+
+    #[test]
+    fn versions_order_as_numbers() {
+        let releases = [
+            ("octo-org/tool", "v1.9.0", '1', "2026-10-01"),
+            ("octo-org/tool", "v1.10.0", '2', "2026-10-02"),
+        ];
+        let pinned = format!("- uses: octo-org/tool@{} # v1.9.0", sha('1'));
+        assert!(lines(&forge(&pinned, &releases))[0].contains("v1.9.0 v1.10.0"));
+        let pinned = format!("- uses: octo-org/tool@{} # v1.10.0", sha('2'));
+        assert!(lines(&forge(&pinned, &releases)).is_empty());
+    }
+
+    #[test]
+    fn a_moving_tag_becomes_the_release_it_points_at() {
+        let v1 = |commit| {
+            let mut forge = forge("uses: octo-org/tool@v1", &TOOL[1..]);
+            let key = (repo("octo-org/tool"), "v1".to_owned());
+            forge.tags.insert(key, sha(commit));
+            lines(&forge)
+        };
+        // Already in use, so its age does not matter, and going back would be a downgrade.
+        assert_eq!(
+            v1('4'),
+            ["group/actions/non-major: octo-org/tool v1 v1.2.1 4 Pin"]
+        );
+        assert_eq!(
+            v1('9'),
+            ["octo-org/tool: the commit behind `v1` is not a release"]
+        );
+        assert!(v1('1')[0].ends_with("v1 v1.2.0 3 Minor"));
+        // A release with a higher first number is still newer.
+        let mut unknown = forge("uses: octo-org/tool@v1", TOOL);
+        let key = (repo("octo-org/tool"), "v1".to_owned());
+        unknown.tags.insert(key, sha('9'));
+        assert_eq!(
+            lines(&unknown),
+            [
+                "group/actions/major: octo-org/tool v1 v2.0.0 6 Major",
+                "octo-org/tool: the commit behind `v1` is not a release",
+            ]
+        );
+        let pinned = format!("uses: octo-org/tool@{} # v1", sha('4'));
+        assert_eq!(
+            lines(&forge(&pinned, &TOOL[1..])),
+            [""; 0],
+            "pinned to the newest v1"
+        );
+    }
+
+    #[test]
+    fn a_release_without_a_commit_gets_one() {
+        assert_eq!(
+            lines(&forge("uses: 'octo-org/tool@v1.2.1'", &TOOL[1..])),
+            ["group/actions/non-major: octo-org/tool v1.2.1 v1.2.1 4 Pin"]
+        );
+    }
+
+    #[test]
+    fn says_why_a_reference_cannot_be_updated() {
+        let workflow = format!(
+            "- uses: octo-org/tool@{} # v1.2.0\n- uses: octo-org/tool@main\n\
+             - uses: octo-org/gone@v1\n- uses: octo-org/tool@{}",
+            sha('9'),
+            sha('8'),
+        );
+        assert_eq!(
+            lines(&forge(&workflow, &TOOL[2..])),
+            [
+                "octo-org/gone: not found, or not readable",
+                "octo-org/tool: follows `main`, which is not a version",
+                "octo-org/tool: pinned to a commit without a version",
+                "octo-org/tool: the pinned commit is not the one of `v1.2.0`",
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_references_with_their_places() {
+        let text = "jobs:\n  a:\n    uses: Octo-Org/tool/.github/workflows/x.yml@v1 # note\n    \
+                    steps:\n      - uses: \"octo-org/tool@v1\"\n      # - uses: octo-org/tool@v1\n      \
+                    - uses: ./local\n      - uses: docker://alpine:3\n      - run: echo uses: a/b@v1\n";
+        let found = pins(&[
+            file("a.yml", text),
+            file("b.yml", "- uses: octo-org/tool@v1"),
+        ]);
+        let place = |file: &str, line| Place {
+            file: file.to_owned(),
+            line,
+        };
+        let pin = Pin {
+            package: repo("octo-org/tool"),
+            sha: None,
+            tag: "v1".to_owned(),
+        };
+        let places = vec![place("a.yml", 3), place("a.yml", 5), place("b.yml", 1)];
+        assert_eq!(found, [(pin, places)].into());
+    }
+
+    #[test]
+    fn reads_workflows_and_action_files_only() {
+        for yes in [
+            ".github/workflows/ci.yml",
+            ".github/workflows/ci.yaml",
+            "action.yml",
+            ".github/actions/a/b/action.yaml",
+        ] {
+            assert!(is_action_file(yes), "{yes}");
+        }
+        for no in [
+            ".github/workflows/old/ci.yml",
+            ".github/workflows/ci.sh",
+            ".github/actions/a/other.yml",
+            "vendor/x/action.yml",
+            "my-action.yml",
+        ] {
+            assert!(!is_action_file(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_repository_file_replaces_or_extends_the_default() {
+        let default: Table = toml::from_str(DEFAULT).unwrap();
+        let of = |own| settings(&default, own).map_err(|e| format!("{e:#}"));
+        assert_eq!(of(None).unwrap().groups.len(), 2);
+        assert_eq!(of(Some("")).unwrap().groups.len(), 0, "replaced");
+        let s = of(Some(
+            "extends = \"default\"\nminimum_age_days = 1\n\
+             [groups.own]\nminimum_age_days = 3\n[groups.x]\npackages = [\"alice/kit\"]",
+        ))
+        .unwrap();
+        assert_eq!(s.minimum_age_days, 1);
+        assert_eq!(s.groups["own"].minimum_age_days, Some(3));
+        assert_eq!(s.groups["own"].packages, ["alice/*"], "kept");
+        let group = |package| s.group(package).unwrap().0;
+        assert_eq!(group("Alice/Kit"), "x", "the exact name wins");
+        assert_eq!(group("alice/other"), "own");
+        assert_eq!(group("octo-org/tool"), "actions");
+
+        for (own, message) in [
+            ("extends = \"other\"", "is not \"default\""),
+            ("minimum_age_day = 1", "unknown field"),
+            ("[groups.A]\npackages = []", "names a branch"),
+            ("[groups.a]\npackages = [\"tool\"]", "is not `*`"),
+            (
+                "[groups.a]\npackages = [\"o/r\"]\n[groups.b]\npackages = [\"O/R\"]",
+                "already in group",
+            ),
+        ] {
+            let e = of(Some(own)).unwrap_err();
+            assert!(e.contains(message) && e.contains(REPO_SETTINGS), "{e}");
+        }
+    }
+
+    #[test]
+    fn one_broken_repository_does_not_stop_the_others() {
+        let mut forge = forge("uses: octo-org/tool@v1.2.0", &TOOL[2..]);
+        for name in ["example/bad", "example/docs", "example/fork"] {
+            forge.repositories.push(Repository {
+                name: repo(name),
+                archived: false,
+                fork: name == "example/fork",
+            });
+        }
+        let bad = vec![
+            file(REPO_SETTINGS, "nonsense = 1"),
+            file("action.yml", "uses: octo-org/tool@v1"),
+        ];
+        forge.files.insert(repo("example/bad"), bad);
+        let plans = try_report(&forge, DEFAULT, &[]).unwrap();
+        let names: Vec<&str> = plans.iter().map(|p| p.repo.0.as_str()).collect();
+        assert_eq!(
+            names,
+            ["example/app", "example/bad"],
+            "no forks, none without actions"
+        );
+        assert!(plans[1].error.as_ref().unwrap().contains(REPO_SETTINGS));
+        assert_eq!(plans[0].pulls.len(), 1);
+
+        assert_eq!(
+            try_report(&forge, DEFAULT, &["Example/App"]).unwrap().len(),
+            1
+        );
+        let e = try_report(&forge, DEFAULT, &["example/nope"]).unwrap_err();
+        assert!(e.to_string().contains("example/nope"), "{e}");
+    }
+
+    #[test]
+    fn rejected_credentials_end_the_run() {
+        let forge = forge("uses: octo-org/tool@v1.2.0", TOOL);
+        let call = Call::Files(repo("example/app"));
+        forge.fail(call, ForgeError::Unauthorized("401".into()));
+        assert!(try_report(&forge, DEFAULT, &[]).is_err());
+    }
+}

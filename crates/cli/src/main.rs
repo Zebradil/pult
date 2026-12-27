@@ -10,6 +10,7 @@ use pult_core::forge::ForgeError;
 mod cmd {
     pub mod adoption;
     pub mod audit;
+    pub mod deps;
     pub mod inbox;
     pub mod owners;
     pub mod serve;
@@ -57,6 +58,8 @@ enum Command {
     Owners(cmd::owners::Command),
     /// Library adoption and release status across repositories
     Adoption(cmd::adoption::Args),
+    /// The dependency updates pult would propose; read-only
+    Deps(cmd::deps::Args),
     /// Web dashboard over all repositories, refreshed in the background
     Serve(cmd::serve::Args),
     /// Full-screen inbox and triage views
@@ -85,6 +88,7 @@ fn main() -> ExitCode {
         Command::Audit(args) => cmd::audit::run(g, args),
         Command::Owners(command) => cmd::owners::run(g, command),
         Command::Adoption(args) => cmd::adoption::run(g, args),
+        Command::Deps(args) => cmd::deps::run(g, args),
         Command::Serve(args) => cmd::serve::run(g, args),
         Command::Tui(args) => tui::run(g, args),
     };
