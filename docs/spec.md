@@ -859,10 +859,10 @@ script (`run: |`) are not references.
 
 ### 14.2 Versions
 
-A version is `1.2.3` or `v1.2.3`. `v1` and `v1.2` are moving tags: pult looks for the release whose commit is the pinned
-one, or the one the tag points at now, among the releases with the same first number. A commit of `v1.3.0` with the
-comment `# v1.2` therefore counts as `v1.3.0`, with a note. If the commit is no release, only a higher first number counts
-as newer.
+A version is `1.2.3` or `v1.2.3`. `v1` and `v1.2` are moving tags, or branches when there is no such tag: pult looks for
+the release whose commit is the pinned one, or the one the tag points at now, among the releases with the same first
+number. A commit of `v1.3.0` with the comment `# v1.2` therefore counts as `v1.3.0`, with a note. If the commit is no
+release, only a higher first number counts as newer.
 
 New versions come from the published releases that are not prereleases, the 100 most recent ones. A release counts once
 it is `minimum_age_days` old by the forge's publish time, which its author cannot set. Without releases there is nothing
@@ -895,8 +895,8 @@ Per repository its pull requests with their updates, then the notes. Repositorie
 repository or scope entry that cannot be read, or a wrong `.pult/deps.toml`, shows the error, the others go on, and the
 exit code is 1. Rejected credentials and an exhausted rate limit end the run.
 
-A package whose releases cannot be read, or an offered release or a moving tag in use that has no tag, makes the plan of
-the repository incomplete: that is an error too, next to the updates that were found.
+A package whose releases cannot be read, or an offered release without a tag, or a moving tag in use that is neither tag
+nor branch, makes the plan of the repository incomplete: that is an error too, next to the updates that were found.
 
 ### 14.6 Applying the plan
 

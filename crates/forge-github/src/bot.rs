@@ -220,7 +220,11 @@ fn move_branch(
     }
 }
 
-fn head(client: &Client, repo: &RepoName, branch: &str) -> Result<Option<String>> {
+pub(crate) fn branch_commit(
+    client: &Client,
+    repo: &RepoName,
+    branch: &str,
+) -> Result<Option<String>> {
     let found: Option<Ref> =
         client.get_json(&format!("{}/git/ref/heads/{}", base(repo), path(branch)))?;
     Ok(found.map(|r| r.object.sha))
@@ -230,7 +234,7 @@ fn head(client: &Client, repo: &RepoName, branch: &str) -> Result<Option<String>
 /// committer. A commit pushed with Git has another committer, also when it copies the author.
 pub(crate) fn branch(client: &Client, repo: &RepoName, branch: &str) -> Result<Option<BranchHead>> {
     let me = client.bot_login()?;
-    let Some(sha) = head(client, repo, branch)? else {
+    let Some(sha) = branch_commit(client, repo, branch)? else {
         return Ok(None);
     };
     let commit: Commit = client

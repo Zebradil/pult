@@ -107,6 +107,10 @@ impl Forge for GitHub {
         adoption::releases(&self.client, repo)
     }
 
+    fn branch_commit(&self, repo: &RepoName, branch: &str) -> Result<Option<String>> {
+        bot::branch_commit(&self.client, repo, branch)
+    }
+
     fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {
         adoption::tag_commit(&self.client, repo, tag)
     }
