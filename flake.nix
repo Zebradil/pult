@@ -71,6 +71,39 @@
           inherit pult;
           default = pult;
         }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # `pult serve` for the homelab k3s cluster; .github/workflows/oci.yml publishes it. No CA
+          # bundle: ureq carries its own roots (docs/adr/0007).
+          image = pkgs.dockerTools.streamLayeredImage {
+            name = "pult";
+            tag = "nix";
+            contents = [
+              pult
+              (pkgs.dockerTools.fakeNss.override {
+                extraPasswdLines = [ "nonroot:x:65532:65532:nonroot:/var/empty:/bin/false" ];
+                extraGroupLines = [ "nonroot:x:65532:" ];
+              })
+            ];
+            config = {
+              Entrypoint = [
+                "/bin/pult"
+                "serve"
+              ];
+              # Kubernetes and Docker publish the port of the container's address, not its loopback.
+              Cmd = [ "--listen=0.0.0.0:8080" ];
+              User = "65532:65532";
+              Env = [
+                "PULT_CONFIG_DIR=/config"
+                "PULT_STATE_DIR=/state"
+              ];
+              ExposedPorts."8080/tcp" = { };
+              Labels = {
+                "org.opencontainers.image.source" = "https://github.com/Zebradil/pult";
+                "org.opencontainers.image.revision" = self.rev or "dirty";
+              };
+            };
+          };
+        }
       );
 
       # CI (nix-ci's ci.yaml) builds `checks.<system>` as one set.
