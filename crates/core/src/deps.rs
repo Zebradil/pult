@@ -1,5 +1,7 @@
 //! `pult deps` (docs/spec.md §14): `deps.toml` (§2.7), the `uses:` references of each repository
-//! and the pull requests that would update them. Read-only: nothing is stored or written.
+//! and the pull requests that would update them. [`apply`] opens them.
+
+mod apply;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -15,8 +17,10 @@ use crate::adoption;
 use crate::api::ForgeProvider;
 use crate::config::Config;
 use crate::domain::{ConnectionId, RepoName};
-use crate::forge::{self, Forge, ForgeError, Release, RepoFile};
+use crate::forge::{self, Forge, ForgeError, Release, RepoFile, Snapshot};
 use crate::owners;
+
+pub use apply::{Action, Done, apply};
 
 /// A repository's own settings, read from its default branch (§2.7).
 const REPO_SETTINGS: &str = ".pult/deps.toml";
@@ -170,7 +174,6 @@ fn is_action_file(path: &str) -> bool {
 
 /// The pins in `files`, each with every place it stands. Local actions and `docker://` images have
 /// no `owner/repo@` and never match.
-// shortcut: a `uses:` line inside a block scalar matches too; parse the YAML once pult edits files.
 fn pins(files: &[RepoFile]) -> BTreeMap<Pin, Vec<Place>> {
     static USES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -178,9 +181,19 @@ fn pins(files: &[RepoFile]) -> BTreeMap<Pin, Vec<Place>> {
         )
         .expect("valid pattern")
     });
+    // `key: |` and its indentation, a leading `- ` included: deeper lines are a script's text.
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(\s*(?:-\s+)*)[^\s#].*:\s+[|>][-+0-9]*\s*(?:#.*)?$").expect("valid pattern")
+    });
     let mut found: BTreeMap<Pin, Vec<Place>> = BTreeMap::new();
     for file in files {
+        let mut block: Option<usize> = None;
         for (i, line) in file.text.lines().enumerate() {
+            let indent = line.len() - line.trim_start().len();
+            if line.trim().is_empty() || block.is_some_and(|b| indent > b) {
+                continue;
+            }
+            block = BLOCK.captures(line).map(|c| c[1].len());
             let Some(c) = USES.captures(line) else {
                 continue;
             };
@@ -280,8 +293,13 @@ pub struct RepoPlan {
     pub pulls: Vec<PlannedPull>,
     /// Sorted by package.
     pub notes: Vec<Note>,
-    /// Why there is no plan; `pulls` and `notes` are empty then.
+    /// What [`apply`] did, in its order.
+    pub actions: Vec<Action>,
+    /// Why there is no plan, with `pulls` and `notes` empty, or why it could not be carried out.
     pub error: Option<String>,
+    /// The files the plan was made from.
+    #[serde(skip)]
+    snapshot: Option<Snapshot>,
 }
 
 /// A stable release, newest version first in [`Releases`].
@@ -490,6 +508,13 @@ fn plan(
     Ok((pulls, notes))
 }
 
+/// What a repository's files say.
+struct Read {
+    settings: Settings,
+    pins: BTreeMap<Pin, Vec<Place>>,
+    snapshot: Snapshot,
+}
+
 /// `f` over `items`, up to [`WORKERS`] at a time, results in order.
 fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let f = &f;
@@ -582,16 +607,19 @@ pub fn report(
             repo,
             pulls: vec![],
             notes: vec![],
+            actions: vec![],
             error: Some(error),
+            snapshot: None,
         }));
 
         let read = |repo: &RepoName| -> Result<_> {
-            let files = forge.files(repo, &|p| p == REPO_SETTINGS || is_action_file(p))?;
-            let own = files.iter().find(|f| f.path == REPO_SETTINGS);
-            Ok((
-                settings(&default, own.map(|f| f.text.as_str()))?,
-                pins(&files),
-            ))
+            let snapshot = forge.files(repo, &|p| p == REPO_SETTINGS || is_action_file(p))?;
+            let own = snapshot.files.iter().find(|f| f.path == REPO_SETTINGS);
+            Ok(Read {
+                settings: settings(&default, own.map(|f| f.text.as_str()))?,
+                pins: pins(&snapshot.files),
+                snapshot,
+            })
         };
         let read = parallel(&repos, read)
             .into_iter()
@@ -602,7 +630,7 @@ pub fn report(
         let mut packages: Vec<RepoName> = read
             .iter()
             .flatten()
-            .flat_map(|(_, pins)| pins.keys().map(|p| p.package.clone()))
+            .flat_map(|r| r.pins.keys().map(|p| p.package.clone()))
             .collect();
         packages.sort_by(|a, b| a.0.cmp(&b.0));
         packages.dedup();
@@ -622,15 +650,15 @@ pub fn report(
         let commits = Commits::default();
         let work: Vec<_> = repos.into_iter().zip(read).collect();
         let planned = parallel(&work, |(_, read)| match read {
-            Ok((settings, pins)) => {
-                or_message(plan(forge, settings, pins, &releases, &commits, now))
-            }
+            Ok(r) => or_message(plan(forge, &r.settings, &r.pins, &releases, &commits, now)),
             Err(e) => Ok(Err(e.clone())),
         });
         for ((repo, read), planned) in work.into_iter().zip(planned) {
-            if read.is_ok_and(|(_, pins)| pins.is_empty()) {
-                continue;
-            }
+            let snapshot = match read {
+                Ok(read) if read.pins.is_empty() => continue,
+                Ok(read) => Some(read.snapshot),
+                Err(_) => None,
+            };
             let (pulls, notes, error) = match planned? {
                 Ok((pulls, notes)) => (pulls, notes, None),
                 Err(e) => (vec![], vec![], Some(e)),
@@ -640,7 +668,9 @@ pub fn report(
                 repo,
                 pulls,
                 notes,
+                actions: vec![],
                 error,
+                snapshot,
             });
         }
         plans[first..].sort_by_key(|p| p.repo.0.to_ascii_lowercase());
@@ -1093,5 +1123,216 @@ mod tests {
         let call = Call::Files(repo("example/app"));
         forge.fail(call, ForgeError::Unauthorized("401".into()));
         assert!(try_report(&forge, DEFAULT, &[]).is_err());
+    }
+    #[test]
+    fn text_of_a_script_is_no_reference() {
+        let text = "steps:\n  - run: |\n      cat > x.yml <<EOF\n\n      - uses: a/b@v1\n      EOF\n    \
+                    name: x\n  - uses: a/c@v1\n  - with:\n      script: >- # why\n        uses: a/d@v1\n      \
+                    y: 1\n    uses: a/e@v1\n";
+        let found = pins(&[file("a.yml", text)]);
+        let names: Vec<&str> = found.keys().map(|p| p.package.0.as_str()).collect();
+        assert_eq!(names, ["a/c", "a/e"]);
+    }
+
+    /// One run with `--apply`: what happened, per branch.
+    fn run(forge: &FakeForge) -> Vec<String> {
+        let mut plans = try_report(forge, DEFAULT, &[]).unwrap();
+        apply(&mut plans, forge).unwrap();
+        assert_eq!(plans[0].error, None);
+        let line = |a: &Action| {
+            let branch = a.branch.trim_start_matches("pult/");
+            let number = a
+                .url
+                .as_deref()
+                .map_or("", |u| u.rsplit('/').next().unwrap());
+            format!("{branch} {:?} {number}", a.done)
+        };
+        plans[0].actions.iter().map(line).collect()
+    }
+
+    fn publish(forge: &mut FakeForge, tag: &str, commit: char) {
+        let tool = repo("octo-org/tool");
+        forge
+            .tags
+            .insert((tool.clone(), tag.to_owned()), sha(commit));
+        forge.all_releases.entry(tool).or_default().push(Release {
+            tag: tag.to_owned(),
+            published_at: "2026-10-01T00:00:00Z".parse().unwrap(),
+        });
+    }
+
+    fn set_workflow(forge: &mut FakeForge, text: &str) {
+        let files = vec![file(".github/workflows/ci.yml", text)];
+        forge.files.insert(repo("example/app"), files);
+    }
+
+    const BRANCH: &str = "pult/group/actions/non-major";
+
+    fn branch() -> (RepoName, String) {
+        (repo("example/app"), BRANCH.to_owned())
+    }
+
+    /// One pull request to v1.1.1 is open.
+    fn with_open_pull() -> FakeForge {
+        let mut forge = forge(
+            "steps:\r\n  - uses: \"octo-org/tool/x@v1.1.0\" # why\r\n",
+            &[],
+        );
+        publish(&mut forge, "v1.1.0", '1');
+        publish(&mut forge, "v1.1.1", '2');
+        assert_eq!(run(&forge), ["group/actions/non-major Opened 1"]);
+        forge
+    }
+
+    #[test]
+    fn opens_a_pull_request_once_and_keeps_it_current() {
+        let mut forge = with_open_pull();
+        {
+            let written = forge.written.lock().unwrap();
+            let pull = &written.pulls[0];
+            assert_eq!(pull.title, "chore(deps): update octo-org/tool to v1.1.1");
+            assert!(pull.body.starts_with(
+                "<!-- pr-autopilot:upgrades [{\"currentValue\":\"v1.1.0\",\"depName\":\"octo-org/tool\",\
+                 \"manager\":\"github-actions\",\"newValue\":\"v1.1.1\",\"updateType\":\"patch\"}] -->\n"
+            ));
+            let text = format!(
+                "steps:\r\n  - uses: \"octo-org/tool/x@{}\" # v1.1.1 why\r\n",
+                sha('2')
+            );
+            assert_eq!(written.branches[&branch()].0[0].text, text);
+        }
+        assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
+
+        publish(&mut forge, "v1.2.0", '3');
+        assert_eq!(run(&forge), ["group/actions/non-major Updated 1"]);
+        assert!(
+            forge.written.lock().unwrap().pulls[0]
+                .title
+                .ends_with("to v1.2.0")
+        );
+        assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
+
+        forge.written.lock().unwrap().pulls[0].conflict = true;
+        assert_eq!(run(&forge), ["group/actions/non-major Updated 1"]);
+        assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
+    }
+
+    #[test]
+    fn a_pull_request_closed_by_someone_skips_its_version_only() {
+        let mut forge = with_open_pull();
+        forge.written.lock().unwrap().pulls[0].open = false;
+        assert_eq!(run(&forge), ["group/actions/non-major Skipped "]);
+        publish(&mut forge, "v1.1.2", '3');
+        assert_eq!(run(&forge), ["group/actions/non-major Opened 2"]);
+    }
+
+    #[test]
+    fn closes_what_is_done_and_may_open_it_again() {
+        let mut forge = with_open_pull();
+        let before = forge.files[&repo("example/app")][0].text.clone();
+        set_workflow(
+            &mut forge,
+            &format!("uses: octo-org/tool@{} # v1.1.1", sha('2')),
+        );
+        assert_eq!(run(&forge), ["group/actions/non-major Closed 1"]);
+        assert!(
+            !forge
+                .written
+                .lock()
+                .unwrap()
+                .branches
+                .contains_key(&branch())
+        );
+        // The update was reverted: that pult closed the first one does not count as a no.
+        set_workflow(&mut forge, &before);
+        assert_eq!(run(&forge), ["group/actions/non-major Opened 2"]);
+    }
+
+    #[test]
+    fn leaves_a_branch_with_foreign_commits_alone() {
+        let mut forge = with_open_pull();
+        forge
+            .written
+            .lock()
+            .unwrap()
+            .branches
+            .get_mut(&branch())
+            .unwrap()
+            .1 = false;
+        publish(&mut forge, "v1.2.0", '3');
+        let writes = |forge: &FakeForge| {
+            let is_write = |c: &Call| {
+                matches!(
+                    c,
+                    Call::WriteBranch(..)
+                        | Call::CreatePull(..)
+                        | Call::EditPull(..)
+                        | Call::ClosePull(..)
+                )
+            };
+            forge.calls().iter().filter(|c| is_write(c)).count()
+        };
+        let before = writes(&forge);
+        assert_eq!(
+            run(&forge),
+            ["group/actions/non-major Foreign 1"],
+            "to update"
+        );
+        set_workflow(
+            &mut forge,
+            &format!("uses: octo-org/tool@{} # v1.2.0", sha('3')),
+        );
+        assert_eq!(
+            run(&forge),
+            ["group/actions/non-major Foreign 1"],
+            "to close"
+        );
+        // Also when its pull request is gone.
+        forge.written.lock().unwrap().pulls[0].open = false;
+        set_workflow(&mut forge, "uses: octo-org/tool@v1.1.0");
+        assert_eq!(
+            run(&forge),
+            ["group/actions/non-major Foreign "],
+            "to reopen"
+        );
+        assert_eq!(writes(&forge), before);
+    }
+
+    #[test]
+    fn never_touches_pull_requests_of_others() {
+        let mut forge = forge("uses: octo-org/tool@main", &TOOL[2..]);
+        let pull = |number, branch: &str, head: &str| crate::forge::OpenPull {
+            number,
+            title: String::new(),
+            url: String::new(),
+            branch: branch.to_owned(),
+            head_repo: Some(repo(head)),
+            author: "alice".to_owned(),
+            body: String::new(),
+        };
+        let others = vec![
+            pull(7, "feature", "example/app"),
+            pull(8, BRANCH, "alice/app"),
+            pull(9, "pult-notes", "example/app"),
+        ];
+        forge.open_pulls.insert(repo("example/app"), others);
+        assert_eq!(run(&forge), [""; 0]);
+    }
+
+    #[test]
+    fn goes_on_after_a_run_that_broke_off() {
+        let mut forge = forge("uses: octo-org/tool@v1.1.0", &[]);
+        publish(&mut forge, "v1.1.0", '1');
+        let boom = || ForgeError::Other(anyhow::anyhow!("HTTP 500"));
+        forge.fail(Call::CreatePull(repo("example/app"), BRANCH.into()), boom());
+        let mut plans = try_report(&forge, DEFAULT, &[]).unwrap();
+        apply(&mut plans, &forge).unwrap();
+        assert_eq!(plans[0].error.as_deref(), Some("HTTP 500"));
+        assert_eq!(run(&forge), ["group/actions/non-major Opened 1"]);
+
+        publish(&mut forge, "v1.1.1", '2');
+        forge.fail(Call::EditPull(repo("example/app"), 1), boom());
+        apply(&mut try_report(&forge, DEFAULT, &[]).unwrap(), &forge).unwrap();
+        assert_eq!(run(&forge), ["group/actions/non-major Updated 1"]);
     }
 }

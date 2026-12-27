@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use jiff::Timestamp;
 use pult_core::config::{self, Config};
-use pult_core::deps::{self, RepoPlan};
+use pult_core::deps::{self, Done, RepoPlan};
 use pult_core::domain::RepoName;
 
 use crate::Global;
@@ -21,6 +21,9 @@ pub struct Args {
     /// Only this connection; repeatable
     #[arg(long, value_name = "ID")]
     pub connection: Vec<String>,
+    /// Open, update and close the pull requests; needs a connection with a GitHub App
+    #[arg(long)]
+    pub apply: bool,
     /// Print the plan as JSON
     #[arg(long)]
     pub json: bool,
@@ -31,14 +34,18 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     let config = Config::load(&config_dir)?;
     let connections = select(&config, &args.connection)?;
     let only: Vec<RepoName> = args.repos.iter().cloned().map(RepoName).collect();
-    let plans = deps::report(
+    let forges = Forges::new(&config);
+    let mut plans = deps::report(
         &config,
         &config_dir,
         &connections,
         &only,
-        &Forges::new(&config),
+        &forges,
         Timestamp::now(),
     )?;
+    if args.apply {
+        deps::apply(&mut plans, &forges)?;
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&plans)?);
     } else {
@@ -60,7 +67,7 @@ fn render(plans: &[RepoPlan]) -> String {
         line(0, plan.repo.0.clone());
         if let Some(e) = &plan.error {
             line(2, format!("error: {e}"));
-        } else if plan.pulls.is_empty() && plan.notes.is_empty() {
+        } else if plan.pulls.is_empty() && plan.notes.is_empty() && plan.actions.is_empty() {
             line(2, "up to date".to_owned());
         }
         for pull in &plan.pulls {
@@ -74,6 +81,19 @@ fn render(plans: &[RepoPlan]) -> String {
                 let text = format!("{} {} → {} ({kind}{places})", u.package.0, u.from, u.to);
                 line(4, text);
             }
+        }
+        for a in &plan.actions {
+            let done = match a.done {
+                Done::Opened => "opened",
+                Done::Updated => "updated",
+                Done::Unchanged => "already up to date",
+                Done::Closed => "closed, nothing left to update",
+                Done::Foreign => "left alone, someone else pushed to its branch",
+                Done::Skipped => "skipped, closed earlier without a merge",
+            };
+            let url = a.url.as_deref().unwrap_or_default();
+            let text = format!("{}: {done} {url}", a.branch);
+            line(2, text.trim_end().to_owned());
         }
         for n in &plan.notes {
             line(2, format!("note: {}: {}", n.package.0, n.text));

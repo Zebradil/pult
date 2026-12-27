@@ -2,6 +2,7 @@
 
 mod adoption;
 mod app;
+mod bot;
 mod client;
 mod notifications;
 mod overview;
@@ -11,7 +12,7 @@ mod runs;
 
 use pult_core::domain::{Permission, PullFacts, RepoName, Team, Thread, ThreadId, WorkflowRun};
 use pult_core::forge::{
-    Forge, OpenPull, Overview, Poll, PollCursor, Release, RepoFile, Repository, Result,
+    Forge, OpenPull, Overview, Poll, PollCursor, Release, RepoFile, Repository, Result, Snapshot,
 };
 
 use crate::app::App;
@@ -97,7 +98,7 @@ impl Forge for GitHub {
         adoption::latest_release(&self.client, repo)
     }
 
-    fn files(&self, repo: &RepoName, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+    fn files(&self, repo: &RepoName, wanted: &dyn Fn(&str) -> bool) -> Result<Snapshot> {
         adoption::files(&self.client, repo, wanted)
     }
 
@@ -111,6 +112,47 @@ impl Forge for GitHub {
 
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
         adoption::open_pulls(&self.client, repo)
+    }
+
+    fn declined_pulls(&self, repo: &RepoName, branch: &str) -> Result<Vec<String>> {
+        bot::declined_pulls(&self.client, repo, branch)
+    }
+
+    fn branch_is_own(&self, repo: &RepoName, branch: &str) -> Result<Option<bool>> {
+        bot::branch_is_own(&self.client, repo, branch)
+    }
+
+    fn has_conflict(&self, repo: &RepoName, number: u64) -> Result<bool> {
+        bot::has_conflict(&self.client, repo, number)
+    }
+
+    fn write_branch(
+        &self,
+        repo: &RepoName,
+        branch: &str,
+        base: &str,
+        message: &str,
+        files: &[RepoFile],
+    ) -> Result<()> {
+        bot::write_branch(&self.client, repo, branch, base, message, files)
+    }
+
+    fn create_pull(
+        &self,
+        repo: &RepoName,
+        branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String> {
+        bot::create_pull(&self.client, repo, branch, title, body)
+    }
+
+    fn edit_pull(&self, repo: &RepoName, number: u64, title: &str, body: &str) -> Result<()> {
+        bot::edit_pull(&self.client, repo, number, title, body)
+    }
+
+    fn close_pull(&self, repo: &RepoName, number: u64, branch: &str) -> Result<()> {
+        bot::close_pull(&self.client, repo, number, branch)
     }
 
     fn overview(&self, scope: &[String]) -> Result<Overview> {

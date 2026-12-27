@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use httpmock::prelude::*;
 use pult_core::domain::RepoName;
-use pult_core::forge::{Forge, ForgeError};
+use pult_core::forge::{Forge, ForgeError, RepoFile};
 use pult_forge_github::GitHub;
 
 const INSTALLED: &str = r#"[
@@ -223,4 +223,188 @@ fn what_an_app_cannot_do_is_a_clear_error() {
     });
     let e = github(&server).latest_release(&repo).unwrap_err();
     assert!(matches!(e, ForgeError::Unauthorized(_)), "{e}");
+}
+
+#[test]
+fn lists_the_repositories_the_app_is_installed_on() {
+    let server = MockServer::start();
+    installations(&server, INSTALLED);
+    token(&server, 2);
+    server.mock(|when, then| {
+        when.path("/installation/repositories")
+            .query_param("page", "1")
+            .header("authorization", "Bearer t2");
+        then.status(200).body(
+            r#"{"total_count": 1, "repositories": [{"full_name": "octo-org/a", "fork": true}]}"#,
+        );
+    });
+    let github = github(&server);
+    let found = github.repositories("octo-org").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name.0, "octo-org/a");
+    assert!(found[0].fork);
+    let e = github.repositories("stranger").unwrap_err().to_string();
+    assert!(e.contains("not installed on stranger"), "{e}");
+}
+
+const COMMIT: &str = "1111111111111111111111111111111111111111";
+
+/// `alice/a` with an App whose slug is `pult-bot`.
+fn bot(server: &MockServer) -> GitHub {
+    installations(server, INSTALLED);
+    token(server, 1);
+    server.mock(|when, then| {
+        when.path("/app");
+        then.status(200).body(r#"{"slug": "pult-bot"}"#);
+    });
+    github(server)
+}
+
+fn answer(server: &MockServer, path: &str, body: String) {
+    server.mock(|when, then| {
+        when.method(GET).path(path);
+        then.status(200).body(body);
+    });
+}
+
+#[test]
+fn tells_its_own_commit_from_any_other() {
+    let server = MockServer::start();
+    let github = bot(&server);
+    let repo = RepoName("alice/a".into());
+    let cases = [
+        ("own", "pult-bot[bot]", r#"{"login": "web-flow"}"#, 1),
+        ("amended", "pult-bot[bot]", r#"{"login": "alice"}"#, 1),
+        ("unknown", "pult-bot[bot]", "null", 1),
+        ("web-edit", "alice", r#"{"login": "web-flow"}"#, 1),
+        ("merged", "pult-bot[bot]", r#"{"login": "web-flow"}"#, 2),
+    ];
+    for (branch, author, committer, parents) in cases {
+        let sha = format!("sha-{branch}");
+        answer(
+            &server,
+            &format!("/repos/alice/a/git/ref/heads/pult/{branch}"),
+            format!(r#"{{"object": {{"sha": "{sha}"}}}}"#),
+        );
+        let parents = vec![format!(r#"{{"sha": "{COMMIT}"}}"#); parents].join(",");
+        answer(
+            &server,
+            &format!("/repos/alice/a/commits/{sha}"),
+            format!(
+                r#"{{"author": {{"login": "{author}"}}, "committer": {committer},
+                    "parents": [{parents}]}}"#
+            ),
+        );
+        let own = github.branch_is_own(&repo, &format!("pult/{branch}"));
+        assert_eq!(own.unwrap(), Some(branch == "own"), "{branch}");
+    }
+    assert_eq!(github.branch_is_own(&repo, "pult/none").unwrap(), None);
+
+    let user = GitHub::new(&server.base_url(), "t");
+    let e = user.branch_is_own(&repo, "pult/own").unwrap_err();
+    assert!(e.to_string().contains("GitHub App"), "{e}");
+}
+
+#[test]
+fn writes_a_branch_as_one_commit() {
+    for exists in [false, true] {
+        let server = MockServer::start();
+        let github = bot(&server);
+        answer(
+            &server,
+            &format!("/repos/alice/a/git/commits/{COMMIT}"),
+            r#"{"tree": {"sha": "tree0"}}"#.into(),
+        );
+        let post = |path: &str, body: serde_json::Value, sha: &str| {
+            server.mock(|when, then| {
+                when.method(POST)
+                    .path(format!("/repos/alice/a/git/{path}"))
+                    .header("authorization", "Bearer t1")
+                    .json_body(body);
+                then.status(201).body(format!(r#"{{"sha": "{sha}"}}"#));
+            })
+        };
+        let entry = serde_json::json!(
+            {"path": "action.yml", "mode": "100644", "type": "blob", "content": "x\n"}
+        );
+        let tree = serde_json::json!({"base_tree": "tree0", "tree": [entry]});
+        // No author: GitHub then signs it as the App's bot.
+        let commit = serde_json::json!({"message": "m", "tree": "tree1", "parents": [COMMIT]});
+        let created = serde_json::json!({"ref": "refs/heads/pult/x", "sha": "new"});
+        let mut calls = vec![post("trees", tree, "tree1"), post("commits", commit, "new")];
+        if exists {
+            answer(
+                &server,
+                "/repos/alice/a/git/ref/heads/pult/x",
+                r#"{"object": {"sha": "old"}}"#.into(),
+            );
+            calls.push(server.mock(|when, then| {
+                when.method(httpmock::Method::PATCH)
+                    .path("/repos/alice/a/git/refs/heads/pult/x")
+                    .json_body(serde_json::json!({"sha": "new", "force": true}));
+                then.status(200).body("{}");
+            }));
+        } else {
+            calls.push(post("refs", created, "new"));
+        }
+        let files = [RepoFile {
+            path: "action.yml".into(),
+            text: "x\n".into(),
+        }];
+        github
+            .write_branch(&RepoName("alice/a".into()), "pult/x", COMMIT, "m", &files)
+            .unwrap();
+        for call in calls {
+            call.assert();
+        }
+    }
+}
+
+#[test]
+fn opens_and_closes_pull_requests() {
+    let server = MockServer::start();
+    let github = bot(&server);
+    let repo = RepoName("alice/a".into());
+    answer(
+        &server,
+        "/repos/alice/a",
+        r#"{"default_branch": "trunk"}"#.into(),
+    );
+    server.mock(|when, then| {
+        when.method(POST)
+            .path("/repos/alice/a/pulls")
+            .json_body(serde_json::json!(
+                {"title": "t", "body": "b", "head": "pult/x", "base": "trunk"}
+            ));
+        then.status(201)
+            .body(r#"{"html_url": "https://example.test/5"}"#);
+    });
+    let url = github.create_pull(&repo, "pult/x", "t", "b").unwrap();
+    assert_eq!(url, "https://example.test/5");
+
+    let closed = server.mock(|when, then| {
+        when.method(httpmock::Method::PATCH)
+            .path("/repos/alice/a/pulls/5")
+            .json_body(serde_json::json!({"state": "closed"}));
+        then.status(200).body("{}");
+    });
+    let deleted = server.mock(|when, then| {
+        when.method(DELETE)
+            .path("/repos/alice/a/git/refs/heads/pult/x");
+        then.status(204);
+    });
+    github.close_pull(&repo, 5, "pult/x").unwrap();
+    closed.assert();
+    deleted.assert();
+
+    server.mock(|when, then| {
+        when.path("/repos/alice/a/pulls")
+            .query_param("state", "closed")
+            .query_param("head", "alice:pult/x");
+        then.status(200).body(
+            r#"[{"merged_at": null, "body": "no"}, {"merged_at": null, "body": null},
+                {"merged_at": "2026-12-01T00:00:00Z", "body": "yes"}]"#,
+        );
+    });
+    assert_eq!(github.declined_pulls(&repo, "pult/x").unwrap(), ["no"]);
 }

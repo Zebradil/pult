@@ -94,6 +94,15 @@ pub struct RepoFile {
     pub text: String,
 }
 
+/// Files of a repository at one commit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The default branch's head; empty for an empty repository.
+    pub commit: String,
+    /// Sorted by path.
+    pub files: Vec<RepoFile>,
+}
+
 /// A published, non-prerelease release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -245,9 +254,8 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// The files on the default branch whose path `wanted` accepts, sorted by path; empty for an
-    /// empty repository.
-    fn files(&self, _repo: &RepoName, _wanted: &dyn Fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+    /// The files on the default branch whose path `wanted` accepts.
+    fn files(&self, _repo: &RepoName, _wanted: &dyn Fn(&str) -> bool) -> Result<Snapshot> {
         Err(not_supported())
     }
 
@@ -263,6 +271,57 @@ pub trait Forge: Send + Sync {
 
     /// Open pull requests of `repo`.
     fn open_pulls(&self, _repo: &RepoName) -> Result<Vec<OpenPull>> {
+        Err(not_supported())
+    }
+
+    /// Descriptions of the pull requests from `branch` of `repo` itself that were closed without a
+    /// merge.
+    fn declined_pulls(&self, _repo: &RepoName, _branch: &str) -> Result<Vec<String>> {
+        Err(not_supported())
+    }
+
+    /// Whether [`Forge::write_branch`] of this identity made the head commit of `branch`; `None`
+    /// when there is no such branch.
+    fn branch_is_own(&self, _repo: &RepoName, _branch: &str) -> Result<Option<bool>> {
+        Err(not_supported())
+    }
+
+    /// The pull request cannot be merged because of a conflict with its base.
+    fn has_conflict(&self, _repo: &RepoName, _number: u64) -> Result<bool> {
+        Err(not_supported())
+    }
+
+    /// Make `branch` one commit on top of the commit `base` that writes `files`. An existing branch
+    /// is overwritten.
+    fn write_branch(
+        &self,
+        _repo: &RepoName,
+        _branch: &str,
+        _base: &str,
+        _message: &str,
+        _files: &[RepoFile],
+    ) -> Result<()> {
+        Err(not_supported())
+    }
+
+    /// Open a pull request from `branch` to the default branch; its web page.
+    fn create_pull(
+        &self,
+        _repo: &RepoName,
+        _branch: &str,
+        _title: &str,
+        _body: &str,
+    ) -> Result<String> {
+        Err(not_supported())
+    }
+
+    /// Replace title and description.
+    fn edit_pull(&self, _repo: &RepoName, _number: u64, _title: &str, _body: &str) -> Result<()> {
+        Err(not_supported())
+    }
+
+    /// Close a pull request and delete its `branch`.
+    fn close_pull(&self, _repo: &RepoName, _number: u64, _branch: &str) -> Result<()> {
         Err(not_supported())
     }
 
