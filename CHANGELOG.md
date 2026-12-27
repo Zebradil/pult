@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.3](https://github.com/Zebradil/pult/compare/v0.1.2...v0.1.3) (2026-12-27)
+
+
+### Features
+
+* **github:** authenticate as a GitHub App ([#25](https://github.com/Zebradil/pult/issues/25)) ([67f7a00](https://github.com/Zebradil/pult/commit/67f7a008ed76b33f1136e50b2db99097963f82b3))
+* **serve:** publish a container image ([#28](https://github.com/Zebradil/pult/issues/28)) ([f3b7b40](https://github.com/Zebradil/pult/commit/f3b7b400a145f2448b98e85671c544c34ea82130))
+* **serve:** repository dashboard on a stored snapshot ([#24](https://github.com/Zebradil/pult/issues/24)) ([9aa9c86](https://github.com/Zebradil/pult/commit/9aa9c86a5deeae30bfcf118de578d4ad3a7960f2))
+
 ## [0.1.2](https://github.com/Zebradil/pult/compare/v0.1.1...v0.1.2) (2026-12-21)
 
 
