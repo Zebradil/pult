@@ -2,7 +2,7 @@
 
 use httpmock::prelude::*;
 use pult_core::domain::RepoName;
-use pult_core::forge::{Forge, OpenPull, Repository};
+use pult_core::forge::{Forge, OpenPull, Release, RepoFile, Repository};
 use pult_forge_github::GitHub;
 
 const SHA: &str = "2222222222222222222222222222222222222222";
@@ -49,6 +49,7 @@ fn repositories_of_an_owner_merge_affiliated_and_public() {
     let r = |name: &str, archived| Repository {
         name: repo(name),
         archived,
+        fork: false,
     };
     assert_eq!(
         github(&server).repositories("Octo-Org").unwrap(),
@@ -74,7 +75,8 @@ fn repository_lookup_reads_archived() {
         gh.repository(&repo("example/gone")).unwrap(),
         Some(Repository {
             name: repo("example/gone"),
-            archived: true
+            archived: true,
+            fork: false,
         })
     );
     assert_eq!(gh.repository(&repo("example/none")).unwrap(), None);
@@ -268,4 +270,121 @@ fn tag_commit_stops_after_five_tag_objects() {
         .unwrap_err();
     assert!(e.to_string().contains("nests too deep"), "{e}");
     tag.assert_calls(4);
+}
+
+#[test]
+fn files_reads_the_wanted_regular_files() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/example/app/git/trees/HEAD")
+            .query_param("recursive", "1");
+        then.status(200).body(
+            r#"{"truncated": false, "tree": [
+                {"path": ".github", "mode": "040000"},
+                {"path": ".github/a b.yml", "mode": "100644"},
+                {"path": ".github/link.yml", "mode": "120000"},
+                {"path": ".github/Z.yml", "mode": "100755"},
+                {"path": "README.md", "mode": "100644"}]}"#,
+        );
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/repos/example/app/contents/.github/a%20b.yml")
+            .header("Accept", "application/vnd.github.raw+json");
+        then.status(200).body("on: push\n");
+    });
+    server.mock(|when, then| {
+        when.path("/repos/example/app/contents/.github/Z.yml");
+        then.status(200).body("on: push\n");
+    });
+    let files = github(&server)
+        .files(&repo("example/app"), &|p| p.ends_with(".yml"))
+        .unwrap();
+    let file = |path: &str| RepoFile {
+        path: path.into(),
+        text: "on: push\n".into(),
+    };
+    assert_eq!(
+        files,
+        [file(".github/Z.yml"), file(".github/a b.yml")],
+        "sorted, no symlink, no unwanted file"
+    );
+}
+
+#[test]
+fn files_of_an_empty_repository_and_of_a_cut_list() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.path("/repos/example/empty/git/trees/HEAD");
+        then.status(409)
+            .body(r#"{"message": "Git Repository is empty."}"#);
+    });
+    server.mock(|when, then| {
+        when.path("/repos/example/huge/git/trees/HEAD");
+        then.status(200).body(r#"{"truncated": true, "tree": []}"#);
+    });
+    let gh = github(&server);
+    assert_eq!(gh.files(&repo("example/empty"), &|_| true).unwrap(), []);
+    assert!(gh.files(&repo("example/huge"), &|_| true).is_err());
+    assert!(gh.files(&repo("example/gone"), &|_| true).is_err());
+}
+
+#[test]
+fn releases_leaves_out_drafts_and_prereleases() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.path("/repos/example/lib/releases");
+        then.status(200).body(
+            r#"[{"tag_name": "v3", "draft": true, "prerelease": false, "published_at": null},
+                {"tag_name": "v2", "draft": false, "prerelease": true, "published_at": "2026-12-02T00:00:00Z"},
+                {"tag_name": "v1", "draft": false, "prerelease": false, "published_at": "2026-12-01T00:00:00Z"}]"#,
+        );
+    });
+    let gh = github(&server);
+    let expected = Release {
+        tag: "v1".into(),
+        published_at: "2026-12-01T00:00:00Z".parse().unwrap(),
+    };
+    assert_eq!(
+        gh.releases(&repo("example/lib")).unwrap(),
+        Some(vec![expected])
+    );
+    assert_eq!(gh.releases(&repo("example/gone")).unwrap(), None);
+}
+
+#[test]
+fn releases_reads_on_until_it_has_100_stable_ones() {
+    let server = MockServer::start();
+    let page = |repo: &str, page: u32, count: u32, prerelease: bool| {
+        let releases: Vec<String> = (0..count)
+            .map(|i| {
+                format!(
+                    r#"{{"tag_name": "v{page}.{i}.0", "prerelease": {prerelease},
+                        "published_at": "2026-12-01T00:00:00Z"}}"#
+                )
+            })
+            .collect();
+        server.mock(|when, then| {
+            when.path(format!("/repos/{repo}/releases"))
+                .query_param("page", page.to_string());
+            then.status(200).body(format!("[{}]", releases.join(",")));
+        })
+    };
+    page("example/lib", 1, 100, true);
+    page("example/lib", 2, 1, false);
+    page("example/busy", 1, 100, false);
+    let unread = page("example/busy", 2, 100, false);
+    let gh = github(&server);
+    let tags = |name| -> Vec<String> {
+        let releases = gh.releases(&repo(name)).unwrap().unwrap();
+        releases.into_iter().map(|r| r.tag).collect()
+    };
+    assert_eq!(
+        tags("example/lib"),
+        ["v2.0.0"],
+        "page 1 has only prereleases"
+    );
+    assert_eq!(tags("example/busy").len(), 100);
+    unread.assert_calls(0);
 }

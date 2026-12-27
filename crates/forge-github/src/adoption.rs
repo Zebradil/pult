@@ -1,12 +1,13 @@
-//! Repositories, workflow files, releases, tag commits and open PRs for the adoption view
-//! (spec §12).
+//! Repositories, files, releases, tag commits and open PRs for the adoption view and the
+//! dependency updates (spec §12, §14).
 
 use anyhow::{Context as _, anyhow};
+use jiff::Timestamp;
 use pult_core::domain::RepoName;
-use pult_core::forge::{OpenPull, Repository, Result};
+use pult_core::forge::{OpenPull, RepoFile, Repository, Result};
 use serde::Deserialize;
 
-use crate::client::{Client, check};
+use crate::client::{Client, JSON, check, decode, required};
 use crate::pulls::User;
 
 #[derive(Deserialize)]
@@ -14,6 +15,8 @@ struct Repo {
     full_name: String,
     #[serde(default)]
     archived: bool,
+    #[serde(default)]
+    fork: bool,
 }
 
 #[derive(Deserialize)]
@@ -27,6 +30,24 @@ struct Entry {
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    /// `null` for a draft.
+    published_at: Option<Timestamp>,
+}
+
+#[derive(Deserialize)]
+struct Tree {
+    tree: Vec<Node>,
+    truncated: bool,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    path: String,
+    mode: String,
 }
 
 /// `GET git/ref/tags/…` and `GET git/tags/…` both point at an object.
@@ -81,6 +102,7 @@ fn repository(r: Repo) -> Repository {
     Repository {
         name: RepoName(r.full_name),
         archived: r.archived,
+        fork: r.fork,
     }
 }
 
@@ -136,6 +158,76 @@ pub(crate) fn latest_release(client: &Client, repo: &RepoName) -> Result<Option<
     let release: Option<Release> =
         client.get_json(&format!("/repos/{}/releases/latest", path(&repo.0)))?;
     Ok(release.map(|r| r.tag_name))
+}
+
+/// Modes of a regular file in a Git tree; symlinks, submodules and directories have others.
+const REGULAR: [&str; 2] = ["100644", "100755"];
+
+pub(crate) fn files(
+    client: &Client,
+    repo: &RepoName,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Result<Vec<RepoFile>> {
+    let base = format!("/repos/{}", path(&repo.0));
+    let list = format!("{base}/git/trees/HEAD?recursive=1");
+    let what = format!("GET {list}");
+    let res = client.get(&list, JSON)?.call();
+    // GitHub's answer for a repository without a commit.
+    if res.as_ref().is_ok_and(|r| r.status().as_u16() == 409) {
+        return Ok(Vec::new());
+    }
+    let tree: Tree = decode(&what, &mut required(&what, check(&what, res)?)?)?;
+    if tree.truncated {
+        return Err(anyhow!("{}: too many files, GitHub cut the list", repo.0).into());
+    }
+    let mut files = Vec::new();
+    for node in tree.tree {
+        if !REGULAR.contains(&node.mode.as_str()) || !wanted(&node.path) {
+            continue;
+        }
+        let file = format!("{base}/contents/{}", path(&node.path));
+        let what = format!("GET {file}");
+        let res = client.get(&file, "application/vnd.github.raw+json")?.call();
+        let mut res = required(&what, check(&what, res)?)?;
+        files.push(RepoFile {
+            path: node.path,
+            text: res.body_mut().read_to_string().with_context(|| what)?,
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+/// Items per page, GitHub's maximum, and the most releases [`releases`] returns.
+const PAGE: usize = 100;
+
+pub(crate) fn releases(
+    client: &Client,
+    repo: &RepoName,
+) -> Result<Option<Vec<pult_core::forge::Release>>> {
+    let published = |r: Release| {
+        Some(pult_core::forge::Release {
+            tag: r.tag_name,
+            published_at: r.published_at.filter(|_| !r.draft && !r.prerelease)?,
+        })
+    };
+    let mut found = Vec::new();
+    for page in 1.. {
+        let url = format!(
+            "/repos/{}/releases?per_page={PAGE}&page={page}",
+            path(&repo.0)
+        );
+        let Some(releases) = client.get_json::<Vec<Release>>(&url)? else {
+            return Ok(None);
+        };
+        let last = releases.len() < PAGE;
+        found.extend(releases.into_iter().filter_map(published));
+        if last || found.len() >= PAGE {
+            break;
+        }
+    }
+    found.truncate(PAGE);
+    Ok(Some(found))
 }
 
 /// Tag objects followed before giving up: a tag of a tag is rare, a longer chain is a loop or junk.

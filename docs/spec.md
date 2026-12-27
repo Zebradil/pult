@@ -19,11 +19,12 @@ user show up as **attention items** in `pult inbox`. `notify_command` pushes new
 - TUI: `pult tui`, an inbox view and a triage view over the same command/query API (§11).
 - v1.1: `pult adoption`, a read-only library adoption and release status view (§12).
 - Dashboard: `pult serve`, a read-only web page over all repositories (§13).
+- Dependency bot: `pult deps`, so far only the read-only plan of its pull requests (§14).
 
 ### 1.2 Out of scope
 
-Digest delivery, Slack, forge writes from the web page, launchd or home-manager wiring, the autopilot port, the dependency
-bot, and Forgejo or Codeberg adapters. The `Forge`, `Source` and `Sink` seams stay so they can plug in later
+Digest delivery, Slack, forge writes from the web page, launchd or home-manager wiring, the autopilot port, and
+Forgejo or Codeberg adapters. The `Forge`, `Source` and `Sink` seams stay so they can plug in later
 ([architecture.md §3](architecture.md#3-seams)).
 
 ### 1.3 Terms
@@ -56,6 +57,7 @@ secret.
 | `owners.toml` | no | `pult owners generate` | generated repository ownership (§2.5) |
 | `adoption.toml` | for `adoption` | user | tracked libraries (§2.6) |
 | `dashboard.toml` | no | user | which repositories count as quiet (§13.3) |
+| `deps.toml` | no | user | groups and minimum ages of dependency updates (§2.7) |
 
 Unknown keys are errors, so a typo never silently disables a setting. Errors name the file and the key.
 
@@ -97,7 +99,7 @@ scope = ["alice/*", "octo-org/*"]
   the last one stay, and the dashboard names this reason.
 - `pult serve` needs these repository permissions, all read-only: Checks, Commit statuses, Contents, Metadata and
   Pull requests.
-- An App has no inbox and no user, so `sync`, `owners generate` and the `owner/*` entries of `adoption` need a
+- An App has no inbox and no user, so `sync`, `owners generate` and the `owner/*` entries of `adoption` and `deps` need a
   connection with a token. They fail with an error that says so.
 
 ### 2.3 Secret references
@@ -171,6 +173,37 @@ connection = "github"        # optional when there is one connection
 exclude = ["alice/sandbox"]  # optional: repositories never reported as consumers
 include = ["example/repo"]   # optional: repositories scanned although outside the connection's scope
 ```
+
+### 2.7 Dependency updates
+
+```toml
+# deps.toml
+minimum_age_days = 7         # default
+
+[groups.actions]             # one pull request for all of its packages
+packages = ["*"]             # `*`, `owner/*` or `owner/repo`
+
+[groups.own]
+packages = ["alice/*"]
+minimum_age_days = 0         # instead of the general one
+```
+
+A package belongs to the group with the most precise pattern: `owner/repo`, then `owner/*`, then `*`. The same pattern
+in two groups is an error. A package in no group gets a pull request of its own.
+
+A repository can hold the same settings in `.pult/deps.toml`. That file replaces `deps.toml` for the repository, unless it
+starts from it:
+
+```toml
+extends = "default"
+
+[groups.own]
+minimum_age_days = 3         # `packages` stays as in deps.toml
+```
+
+Tables merge key by key; any other value, lists included, replaces the default one
+([ADR 0014](adr/0014-dependency-settings-in-toml.md)). The file is read from the default branch, so a pull request cannot
+change how pult treats it.
 
 ## 3 Store and domain mirror
 
@@ -801,3 +834,58 @@ Rows are in three groups; drafts never count as waiting:
 - **Quiet:** no recent commit by a human, and at most bot updates and releases wait. Folded.
 
 A text filter hides rows that do not contain the typed text. `GET /healthz` answers `ok` while the process serves.
+
+## 14 Dependency updates
+
+`pult deps [REPO…]` prints the pull requests that would update the GitHub Actions of each repository in the connections'
+`scope`. It writes nothing. Archived repositories are left out; an `owner/*` scope entry also leaves out forks.
+
+| Flag | Meaning |
+| --- | --- |
+| `REPO` | Only this repository of the scope, `owner/name`; repeatable |
+| `--connection <ID>` | Only this connection; repeatable |
+| `--json` | Print the plan as JSON |
+
+### 14.1 References
+
+pult reads `uses:` lines in `.github/workflows/*.yml`, in the repository's own `action.yml` and in every `action.yml` below
+`.github/actions/`; `.yaml` works too. A reference is `owner/repo[/path]@<commit> # <tag>` or `owner/repo[/path]@<tag>`.
+The package is `owner/repo`, whatever the path. Local actions (`./…`), `docker://` images and comment lines are not
+references.
+
+### 14.2 Versions
+
+A version is `1.2.3` or `v1.2.3`. `v1` and `v1.2` are moving tags: pult looks for the release whose commit is the pinned
+one, or the one the tag points at now, among the releases with the same first number. A commit of `v1.3.0` with the
+comment `# v1.2` therefore counts as `v1.3.0`, with a note. If the commit is no release, only a higher first number counts
+as newer.
+
+New versions come from the published releases that are not prereleases, the 100 most recent ones. A release counts once
+it is `minimum_age_days` old by the forge's publish time, which its author cannot set. Without releases there is nothing
+newer, but tags are still checked and a missing commit is still added.
+
+A tag that was moved to another commit after its release is not recognised as young: its release keeps the old date.
+
+### 14.3 Updates
+
+A reference gets up to two updates: the newest version with the same first number, and the newest one with a higher first
+number (`major`). The first is `minor` or `patch`, by the number that changes, or `pin` when the version stays and only
+its commit is added.
+
+A note says why something is not updated: a branch instead of a version, a commit without a version, no readable
+releases, a commit behind a moving tag that is no release, a newest release that is too young, also when an older one is
+offered. A note also appears when a commit pinned with a full version is not the one that version's tag names. A moving
+tag goes ahead of its pin by design, so there the difference is an update and no note.
+
+### 14.4 Pull requests
+
+Updates of one group share a pull request, major ones apart from the rest:
+
+- `pult/group/<group>/major` and `pult/group/<group>/non-major`
+- `pult/package/<owner>/<repo>/major` and `…/non-major` for a package in no group
+
+### 14.5 Output
+
+Per repository its pull requests with their updates, then the notes. Repositories without references are left out. A
+repository or scope entry that cannot be read, or a wrong `.pult/deps.toml`, shows the error, the others go on, and the
+exit code is 1. Rejected credentials and an exhausted rate limit end the run.

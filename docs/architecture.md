@@ -43,6 +43,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/generate.rs` | M4 | `pult owners generate` I/O: forge lookups, then `owners.rs` to write the file (spec §7.3). |
 | `src/adoption.rs` | M8 | `adoption.toml`, workflow scan, report building (spec §2.6, §12). |
 | `src/dashboard.rs`, `src/store/repositories.rs` | M9 | `dashboard.toml`, refresh, grouping and the stored snapshot (spec §13). |
+| `src/deps.rs` | M10 | `deps.toml`, `uses:` references and the plan of updates (spec §2.7, §14). |
 
 ### 2.2 `pult-forge-github`
 
@@ -55,7 +56,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/runs.rs` | M2 | Failed workflow run lookup (spec §6.6). |
 | `src/repos.rs` | M2 | CODEOWNERS read, permission, user, teams. |
 | `tests/*.rs`, `tests/fixtures/*.json` | M2 | Adapter tests against a mocked server ([ADR 0004](adr/0004-http-mocking-with-httpmock.md)). |
-| `src/adoption.rs` | M8 | Workflow files, releases, tag commits, open PRs (spec §12). |
+| `src/adoption.rs` | M8, extended by M10 | Files, releases, tag commits, open PRs (spec §12, §14). |
 | `src/overview.rs` | M9 | The GraphQL query behind the dashboard (spec §13.1). |
 | `src/app.rs` | M9 | GitHub App identity: the signed JWT and the installations (spec §2.2). |
 
@@ -72,6 +73,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `tests/triage.rs` | M5 | Prompt tests. |
 | `tests/inbox.rs` | M6 | Prompt tests. |
 | `src/tui/*.rs` | M7 | The TUI (spec §11). M7 adds `pult tui` to `main.rs`. |
+| `src/cmd/deps.rs` | M10 | `pult deps` (spec §14). |
 | `src/cmd/serve.rs`, `src/web/*` | M9 | `pult serve`: refresh thread, HTTP server and page (spec §13, [ADR 0012](adr/0012-dashboard-stack.md)). |
 
 ### 2.4 Shared lines

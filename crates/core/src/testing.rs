@@ -9,7 +9,9 @@ use crate::api::ForgeProvider;
 use crate::domain::{
     ConnectionId, Permission, PullFacts, RepoName, SubjectKind, Team, Thread, ThreadId, WorkflowRun,
 };
-use crate::forge::{Forge, ForgeError, OpenPull, Overview, Poll, PollCursor, Repository, Result};
+use crate::forge::{
+    Forge, ForgeError, OpenPull, Overview, Poll, PollCursor, Release, RepoFile, Repository, Result,
+};
 
 /// One call to [`FakeForge`], with its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,8 @@ pub enum Call {
     Repository(RepoName),
     WorkflowFiles(RepoName),
     LatestRelease(RepoName),
+    Files(RepoName),
+    Releases(RepoName),
     TagCommit(RepoName, String),
     OpenPulls(RepoName),
     Overview(Vec<String>),
@@ -55,6 +59,10 @@ pub struct FakeForge {
     pub workflows: HashMap<RepoName, Vec<String>>,
     /// `latest_release`, by repository.
     pub releases: HashMap<RepoName, String>,
+    /// `files`, by repository; `wanted` filters them.
+    pub files: HashMap<RepoName, Vec<RepoFile>>,
+    /// `releases`, by repository.
+    pub all_releases: HashMap<RepoName, Vec<Release>>,
     /// `tag_commit`, by repository and tag.
     pub tags: HashMap<(RepoName, String), String>,
     /// `open_pulls`, by repository.
@@ -175,6 +183,23 @@ impl Forge for FakeForge {
     fn latest_release(&self, repo: &RepoName) -> Result<Option<String>> {
         self.record(Call::LatestRelease(repo.clone()))?;
         Ok(self.releases.get(repo).cloned())
+    }
+
+    fn files(&self, repo: &RepoName, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+        self.record(Call::Files(repo.clone()))?;
+        let mut files = self.files.get(repo).cloned().unwrap_or_default();
+        files.retain(|f| wanted(&f.path));
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    fn releases(&self, repo: &RepoName) -> Result<Option<Vec<Release>>> {
+        self.record(Call::Releases(repo.clone()))?;
+        let mut releases = self.all_releases.get(repo).cloned();
+        if let Some(releases) = &mut releases {
+            releases.truncate(100);
+        }
+        Ok(releases)
     }
 
     fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {

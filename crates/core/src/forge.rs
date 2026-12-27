@@ -64,6 +64,16 @@ pub enum ForgeError {
     Other(#[from] anyhow::Error),
 }
 
+impl ForgeError {
+    /// Every later call would fail the same way, so a scan over many repositories stops here.
+    pub fn ends_scan(&self) -> bool {
+        matches!(
+            self,
+            Self::Unauthorized(_) | Self::NotInstalled | Self::RateLimited { .. }
+        )
+    }
+}
+
 /// A repository the identity can see, for the adoption scan (spec §12.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Repository {
@@ -71,6 +81,26 @@ pub struct Repository {
     pub name: RepoName,
     /// Archived repositories are left out of the scan.
     pub archived: bool,
+    /// Copy of another repository.
+    pub fork: bool,
+}
+
+/// A text file on a repository's default branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoFile {
+    /// Path from the repository's root.
+    pub path: String,
+    /// Content.
+    pub text: String,
+}
+
+/// A published, non-prerelease release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    /// Its tag.
+    pub tag: String,
+    /// When the forge published it: the forge's own time, not one the author sets.
+    pub published_at: Timestamp,
 }
 
 /// An open pull request, for the Renovate and release PRs of the adoption view (spec §12.4,
@@ -215,6 +245,17 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
+    /// The files on the default branch whose path `wanted` accepts, sorted by path; empty for an
+    /// empty repository.
+    fn files(&self, _repo: &RepoName, _wanted: &dyn Fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+        Err(not_supported())
+    }
+
+    /// The most recent published, non-prerelease releases, at most 100.
+    fn releases(&self, _repo: &RepoName) -> Result<Option<Vec<Release>>> {
+        Err(not_supported())
+    }
+
     /// SHA of the commit `tag` points to, annotated tags peeled.
     fn tag_commit(&self, _repo: &RepoName, _tag: &str) -> Result<Option<String>> {
         Err(not_supported())
@@ -233,7 +274,7 @@ pub trait Forge: Send + Sync {
     }
 }
 
-/// The adoption and dashboard methods have default bodies so adapters without them still compile.
+/// The adoption, dashboard and dependency methods have default bodies so adapters without them still compile.
 fn not_supported() -> ForgeError {
     ForgeError::Other(anyhow!("not supported"))
 }
