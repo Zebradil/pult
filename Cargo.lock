@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "pult-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "pult-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "cel",
@@ -1536,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "pult-forge-github"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
