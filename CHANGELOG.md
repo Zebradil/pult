@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.4](https://github.com/Zebradil/pult/compare/v0.1.3...v0.1.4) (2026-12-27)
+
+
+### Features
+
+* **deps:** open, update and close the dependency pull requests ([#30](https://github.com/Zebradil/pult/issues/30)) ([34ef2cf](https://github.com/Zebradil/pult/commit/34ef2cf7d3c0d7b5e446fac92816548660d7e107))
+* **deps:** show the GitHub Actions updates pult would propose ([#29](https://github.com/Zebradil/pult/issues/29)) ([c0b00c6](https://github.com/Zebradil/pult/commit/c0b00c609147e79b640e5a80108c9427c307c7b5))
+
+
+### Fixes
+
+* **deps:** resolve a version branch like a moving tag ([#33](https://github.com/Zebradil/pult/issues/33)) ([88161e2](https://github.com/Zebradil/pult/commit/88161e2dce677565e2d23a744b685aad32fe547e))
+
 ## [0.1.3](https://github.com/Zebradil/pult/compare/v0.1.2...v0.1.3) (2026-12-27)
 
 
