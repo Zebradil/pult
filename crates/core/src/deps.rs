@@ -39,6 +39,8 @@ struct Settings {
     #[serde(default = "week")]
     minimum_age_days: u32,
     #[serde(default)]
+    ignore: Vec<String>,
+    #[serde(default)]
     groups: BTreeMap<String, Group>,
 }
 
@@ -56,6 +58,12 @@ fn week() -> u32 {
 impl Settings {
     fn new(table: Table) -> Result<Self> {
         let settings: Self = Value::Table(table).try_into()?;
+        for p in &settings.ignore {
+            ensure!(
+                owners::valid_pattern(p),
+                "ignore: {p:?} is not `owner/*` or `owner/repo`"
+            );
+        }
         let mut seen: HashMap<String, &str> = HashMap::new();
         for (name, group) in &settings.groups {
             ensure!(
@@ -77,6 +85,10 @@ impl Settings {
             }
         }
         Ok(settings)
+    }
+
+    fn ignores(&self, package: &str) -> bool {
+        self.ignore.iter().any(|p| owners::matches(p, package))
     }
 
     /// The group whose pattern names `package` most precisely.
@@ -674,9 +686,12 @@ fn report(
         let read = |repo: &RepoName| -> Result<_> {
             let snapshot = forge.files(repo, &|p| p == REPO_SETTINGS || is_action_file(p))?;
             let own = snapshot.files.iter().find(|f| f.path == REPO_SETTINGS);
+            let settings = settings(&default, own.map(|f| f.text.as_str()))?;
+            let mut pins = pins(&snapshot.files);
+            pins.retain(|p, _| !settings.ignores(&p.package.0));
             Ok(Read {
-                settings: settings(&default, own.map(|f| f.text.as_str()))?,
-                pins: pins(&snapshot.files),
+                settings,
+                pins,
                 snapshot,
             })
         };
@@ -900,6 +915,23 @@ mod tests {
     }
 
     #[test]
+    fn an_ignored_package_is_not_looked_at() {
+        // Its releases are unknown to the forge, which is an error for any other package.
+        let workflow = format!(
+            "- uses: alice/kit@v1.0.0\n- uses: octo-org/tool@{} # v1.1.1",
+            sha('2')
+        );
+        let forge = forge(&workflow, &TOOL[2..]);
+        let error = |default: &str| {
+            let plan = try_report(&forge, default, &[]).unwrap().remove(0);
+            assert_eq!(plan.pulls.len(), 1, "the other package is still updated");
+            plan.error
+        };
+        assert!(error(DEFAULT).is_some());
+        assert_eq!(error(&format!("ignore = [\"Alice/*\"]\n{DEFAULT}")), None);
+    }
+
+    #[test]
     fn versions_order_as_numbers() {
         let releases = [
             ("octo-org/tool", "v1.9.0", '1', "2026-10-01"),
@@ -1100,6 +1132,7 @@ mod tests {
         for (own, message) in [
             ("extends = \"other\"", "is not \"default\""),
             ("minimum_age_day = 1", "unknown field"),
+            ("ignore = [\"*\"]", "is not `owner/*`"),
             ("[groups.A]\npackages = []", "names a branch"),
             ("[groups.a]\npackages = [\"tool\"]", "is not `*`"),
             (
