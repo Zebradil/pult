@@ -89,6 +89,71 @@ pub struct OpenPull {
     pub body: String,
 }
 
+/// Combined state of every check on a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Checks {
+    /// Every check passed.
+    Passing,
+    /// At least one check failed.
+    Failing,
+    /// Some check has not finished, and none failed.
+    Pending,
+}
+
+/// An open pull request as the dashboard shows it (spec §13.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullOverview {
+    /// Pull request number.
+    pub number: u64,
+    /// Title.
+    pub title: String,
+    /// Web page of the pull request.
+    pub url: String,
+    /// Head branch name.
+    pub branch: String,
+    /// The head branch lives in another repository.
+    pub fork: bool,
+    /// Not ready for review.
+    pub draft: bool,
+    /// Checks of the head commit; `None` when it has none.
+    pub checks: Option<Checks>,
+}
+
+/// One repository with everything the dashboard derives its row from (spec §13.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoOverview {
+    /// `owner/name`.
+    pub name: RepoName,
+    /// Web page of the repository.
+    pub url: String,
+    /// Visible to its members only.
+    pub private: bool,
+    /// Checks of the default branch's head; `None` when it has none.
+    pub checks: Option<Checks>,
+    /// Latest commit on the default branch that no bot authored; `None` when the recent ones all
+    /// are a bot's.
+    pub last_human_commit: Option<Timestamp>,
+    /// Date of the oldest commit examined when the search for a human's gave up with older ones
+    /// left: the last human commit is older than this. `None` when the search was complete.
+    pub searched_back_to: Option<Timestamp>,
+    /// Tag of the latest release.
+    pub latest_release: Option<String>,
+    /// Open pull requests.
+    pub pulls: Vec<PullOverview>,
+    /// Texts of the workflow files, as in [`Forge::workflow_files`].
+    pub workflows: Vec<String>,
+}
+
+/// Outcome of [`Forge::overview`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Overview {
+    /// The repositories.
+    pub repositories: Vec<RepoOverview>,
+    /// What the forge withheld or cut, one message each: missing data must not look like good news.
+    pub warnings: Vec<String>,
+}
+
 /// Result of a forge call.
 pub type Result<T, E = ForgeError> = std::result::Result<T, E>;
 
@@ -155,9 +220,16 @@ pub trait Forge: Send + Sync {
     fn open_pulls(&self, _repo: &RepoName) -> Result<Vec<OpenPull>> {
         Err(not_supported())
     }
+
+    /// Repositories of the scope entries with their state, for the dashboard (spec §13.1):
+    /// `owner/repo` names one repository, `owner/*` all but archived ones and forks. Entries may
+    /// overlap, and so may the answer.
+    fn overview(&self, _scope: &[String]) -> Result<Overview> {
+        Err(not_supported())
+    }
 }
 
-/// The adoption methods have default bodies so adapters without them still compile.
+/// The adoption and dashboard methods have default bodies so adapters without them still compile.
 fn not_supported() -> ForgeError {
     ForgeError::Other(anyhow!("not supported"))
 }

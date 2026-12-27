@@ -361,7 +361,7 @@ fn renovate(library: &RepoName, branch: &str) -> bool {
 }
 
 /// The connection a library is read through: its own, or the only one in `pult.toml`.
-fn connection(config: &Config, lib: &Library) -> Result<ConnectionId> {
+pub(crate) fn connection(config: &Config, lib: &Library) -> Result<ConnectionId> {
     let what = || format!("adoption.toml: library {}", lib.repo.0);
     match &lib.connection {
         Some(c) if config.connections.contains_key(c) => Ok(c.clone()),

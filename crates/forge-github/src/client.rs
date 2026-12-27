@@ -88,6 +88,15 @@ impl Client {
         }
     }
 
+    /// POST a GraphQL query. The endpoint sits next to the REST root: `/graphql` on github.com,
+    /// `/api/graphql` beside `/api/v3` on GitHub Enterprise.
+    pub(crate) fn graphql(&self, body: &serde_json::Value) -> Result<Response<Body>> {
+        let base = self.api_url.strip_suffix("/v3").unwrap_or(&self.api_url);
+        let what = "POST graphql";
+        let req = self.headers(self.agent.post(format!("{base}/graphql")), JSON);
+        required(what, check(what, req.send_json(body))?)
+    }
+
     pub(crate) fn patch(&self, path: &str) -> Result<()> {
         self.send_empty(&format!("PATCH {path}"), self.agent.patch(self.url(path)))
     }
@@ -135,7 +144,7 @@ pub(crate) fn check(
 
 /// `Some` when a 403 or 429 is a rate limit: the primary limit (`x-ratelimit-remaining: 0`,
 /// reset from `x-ratelimit-reset`) or a secondary one (`retry-after` seconds).
-fn rate_limit_reset(res: &Response<Body>, now: Timestamp) -> Option<Option<Timestamp>> {
+pub(crate) fn rate_limit_reset(res: &Response<Body>, now: Timestamp) -> Option<Option<Timestamp>> {
     if let Some(secs) = header(res, "retry-after").and_then(|v| v.parse().ok()) {
         return Some(now.checked_add(SignedDuration::from_secs(secs)).ok());
     }

@@ -3,12 +3,13 @@
 mod adoption;
 mod client;
 mod notifications;
+mod overview;
 mod pulls;
 mod repos;
 mod runs;
 
 use pult_core::domain::{Permission, PullFacts, RepoName, Team, Thread, ThreadId, WorkflowRun};
-use pult_core::forge::{Forge, OpenPull, Poll, PollCursor, Repository, Result};
+use pult_core::forge::{Forge, OpenPull, Overview, Poll, PollCursor, Repository, Result};
 
 use crate::client::Client;
 
@@ -88,5 +89,9 @@ impl Forge for GitHub {
 
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
         adoption::open_pulls(&self.client, repo)
+    }
+
+    fn overview(&self, scope: &[String]) -> Result<Overview> {
+        overview::overview(&self.client, scope)
     }
 }
