@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Kind, PlannedPull, RepoPlan, Update, or_message};
 use crate::api::ForgeProvider;
 use crate::domain::RepoName;
-use crate::forge::{Forge, OpenPull, RepoFile, Snapshot};
+use crate::forge::{BranchWrite, Forge, OpenPull, RepoFile, Snapshot};
 
 /// Head branches pult may write.
 const PREFIX: &str = "pult/";
@@ -37,6 +37,8 @@ pub enum Done {
     Updated,
     /// Nothing to do.
     Unchanged,
+    /// Nothing written: the forge has not worked out yet whether it has a conflict.
+    Pending,
     /// Nothing is left to update.
     Closed,
     /// Left alone: its branch holds a commit that is not pult's.
@@ -181,7 +183,7 @@ fn edit(files: &[RepoFile], updates: &[Update]) -> Result<Vec<RepoFile>> {
 
 /// Carry out the plans, one repository after the other. A repository that fails gets an error, the
 /// others go on.
-pub fn apply(plans: &mut [RepoPlan], forges: &dyn ForgeProvider) -> Result<()> {
+pub(super) fn apply(plans: &mut [RepoPlan], forges: &dyn ForgeProvider) -> Result<()> {
     for plan in plans.iter_mut().filter(|p| p.error.is_none()) {
         let forge = forges.forge(&plan.connection)?;
         let Some(snapshot) = plan.snapshot.take() else {
@@ -220,14 +222,17 @@ fn apply_one(
         actions.push(Action { branch, done, url });
     };
 
+    // From every branch: a package may have moved to another group since.
+    let declined: Vec<Mark> = match planned {
+        [] => Vec::new(),
+        _ => forge.declined_pulls(repo, PREFIX)?,
+    }
+    .iter()
+    .filter_map(|body| read_marks(body))
+    .flatten()
+    .collect();
     for pull in planned {
         let branch = pull.branch.as_str();
-        let declined: Vec<Mark> = forge
-            .declined_pulls(repo, branch)?
-            .iter()
-            .filter_map(|body| read_marks(body))
-            .flatten()
-            .collect();
         let mut updates = pull.updates.clone();
         updates.retain(|u| {
             !declined
@@ -244,16 +249,23 @@ fn apply_one(
 
         let known = open.remove(branch);
         let url = known.as_ref().map(|p| p.url.clone());
-        if forge.branch_is_own(repo, branch)? == Some(false) {
+        let head = forge.branch(repo, branch)?;
+        if head.as_ref().is_some_and(|h| !h.own) {
             act(branch, Done::Foreign, url);
             continue;
         }
         if let Some(p) = &known
             && read_marks(&p.body).as_ref() == Some(&marks(&updates))
-            && !forge.has_conflict(repo, p.number)?
         {
-            act(branch, Done::Unchanged, url);
-            continue;
+            let done = match forge.has_conflict(repo, p.number)? {
+                Some(false) => Some(Done::Unchanged),
+                None => Some(Done::Pending),
+                Some(true) => None,
+            };
+            if let Some(done) = done {
+                act(branch, done, url);
+                continue;
+            }
         }
 
         let files = edit(&snapshot.files, &updates)?;
@@ -262,7 +274,14 @@ fn apply_one(
             branch: branch.to_owned(),
             updates,
         });
-        forge.write_branch(repo, branch, &snapshot.commit, &title, &files)?;
+        let write = BranchWrite {
+            branch,
+            expected: head.as_ref().map(|h| h.commit.as_str()),
+            base: &snapshot.commit,
+            message: &title,
+            files: &files,
+        };
+        forge.write_branch(repo, &write)?;
         match known {
             Some(p) => {
                 forge.edit_pull(repo, p.number, &title, &body)?;
@@ -276,14 +295,20 @@ fn apply_one(
     }
 
     for (branch, p) in open {
-        if forge.branch_is_own(repo, &branch)? != Some(true) {
+        let Some(head) = forge.branch(repo, &branch)?.filter(|h| h.own) else {
             act(&branch, Done::Foreign, Some(p.url));
             continue;
-        }
+        };
         // Without its marks a closed pull request does not count as declined.
         let body = "Nothing is left to update here, so pult closed this pull request.\n";
         forge.edit_pull(repo, p.number, &p.title, body)?;
-        forge.close_pull(repo, p.number, &branch)?;
+        // The branch goes first: as long as it is there the pull request stays open, and the next
+        // run finds it.
+        if let Err(e) = forge.delete_branch(repo, &branch, &head.commit) {
+            forge.edit_pull(repo, p.number, &p.title, &p.body)?;
+            return Err(e.into());
+        }
+        forge.close_pull(repo, p.number)?;
         act(&branch, Done::Closed, Some(p.url));
     }
     Ok(())

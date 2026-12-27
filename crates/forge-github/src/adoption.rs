@@ -87,7 +87,7 @@ struct Head {
 }
 
 /// `s` as one URL path segment: everything but RFC 3986 unreserved characters percent-encoded.
-pub(crate) fn segment(s: &str) -> String {
+fn segment(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {

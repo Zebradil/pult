@@ -876,7 +876,7 @@ A reference gets up to two updates: the newest version with the same first numbe
 number (`major`). The first is `minor` or `patch`, by the number that changes, or `pin` when the version stays and only
 its commit is added.
 
-A note says why something is not updated: a branch instead of a version, a commit without a version, no readable
+A note says why something is not updated: a branch instead of a version, a commit without a version, no published
 releases, a commit behind a moving tag that is no release, a newest release that is too young, also when an older one is
 offered. A note also appears when a commit pinned with a full version is not the one that version's tag names. A moving
 tag goes ahead of its pin by design, so there the difference is an update and no note.
@@ -890,24 +890,34 @@ Updates of one group share a pull request, major ones apart from the rest:
 
 ### 14.5 Output
 
-Per repository its pull requests with their updates, then the notes. Repositories without references are left out. A
+Per repository its pull requests with their updates, then the notes. Repositories without references are left out, unless
+`--apply` did something there. A
 repository or scope entry that cannot be read, or a wrong `.pult/deps.toml`, shows the error, the others go on, and the
 exit code is 1. Rejected credentials and an exhausted rate limit end the run.
+
+A package whose releases cannot be read, or an offered release or a moving tag in use that has no tag, makes the plan of
+the repository incomplete: that is an error too, next to the updates that were found.
 
 ### 14.6 Applying the plan
 
 `--apply` makes the pull requests match the plan. Branches and pull requests are the only state: a run that breaks off is
-completed by the next one.
+completed by the next one. A repository with an error in its plan is left as it is, because an update missing from an
+incomplete plan would look finished. A repository whose last reference is gone is included.
 
 - **Open:** a branch with one commit on top of the default branch, made through the API so that GitHub signs it, and a
   pull request.
 - **Update:** when the planned versions change or the pull request has a conflict, the branch gets a new commit in place of
-  the old one. Otherwise nothing is written.
-- **Close:** a pull request whose updates are no longer planned is closed and its branch deleted.
-- **Skip:** a version is not proposed again after a person closed a pull request for it without a merge. A later version
-  is. Pull requests pult closed itself do not count.
+  the old one. Otherwise nothing is written. When GitHub has not worked out within 3 seconds whether there is a conflict,
+  the output says so and the next run looks again.
+- **Close:** when its updates are no longer planned, the branch is deleted and the pull request closed. The branch goes
+  first: if that fails, the pull request is still open and the next run tries again.
+- **Skip:** a version is not proposed again after a person closed a pull request for it without a merge, whatever group
+  the package was in. A later version is. Pull requests pult closed itself do not count.
 - **Leave alone:** pult writes a branch only while its head commit is its own: the App's bot is the author, GitHub the
   committer. After anyone else's push, "Update branch" included, pult neither changes nor closes the pull request.
+
+Creating, replacing and deleting a branch goes through GraphQL `updateRefs` with the commit pult looked at: GitHub refuses
+the write when the branch has moved since. The REST calls have no such check.
 
 Only pull requests from `pult/…` branches of the repository itself are looked at.
 

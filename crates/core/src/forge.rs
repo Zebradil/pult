@@ -103,6 +103,30 @@ pub struct Snapshot {
     pub files: Vec<RepoFile>,
 }
 
+/// The head of a branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchHead {
+    /// Its commit.
+    pub commit: String,
+    /// [`Forge::write_branch`] of this identity made it.
+    pub own: bool,
+}
+
+/// What [`Forge::write_branch`] writes: one commit on top of `base`.
+#[derive(Debug, Clone, Copy)]
+pub struct BranchWrite<'a> {
+    /// The branch.
+    pub branch: &'a str,
+    /// Its head now; `None` when it does not exist.
+    pub expected: Option<&'a str>,
+    /// Parent of the new commit.
+    pub base: &'a str,
+    /// Commit message.
+    pub message: &'a str,
+    /// Files the commit changes.
+    pub files: &'a [RepoFile],
+}
+
 /// A published, non-prerelease release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -274,33 +298,32 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// Descriptions of the pull requests from `branch` of `repo` itself that were closed without a
-    /// merge.
-    fn declined_pulls(&self, _repo: &RepoName, _branch: &str) -> Result<Vec<String>> {
+    /// Descriptions of the pull requests that were closed without a merge and whose head branch
+    /// starts with `prefix`, forks' left out.
+    fn declined_pulls(&self, _repo: &RepoName, _prefix: &str) -> Result<Vec<String>> {
         Err(not_supported())
     }
 
-    /// Whether [`Forge::write_branch`] of this identity made the head commit of `branch`; `None`
-    /// when there is no such branch.
-    fn branch_is_own(&self, _repo: &RepoName, _branch: &str) -> Result<Option<bool>> {
+    /// The head of `branch`; `None` when there is no such branch.
+    fn branch(&self, _repo: &RepoName, _branch: &str) -> Result<Option<BranchHead>> {
         Err(not_supported())
     }
 
-    /// The pull request cannot be merged because of a conflict with its base.
-    fn has_conflict(&self, _repo: &RepoName, _number: u64) -> Result<bool> {
+    /// Whether the pull request has a conflict with its base; `None` while the forge is still
+    /// working that out.
+    fn has_conflict(&self, _repo: &RepoName, _number: u64) -> Result<Option<bool>> {
         Err(not_supported())
     }
 
-    /// Make `branch` one commit on top of the commit `base` that writes `files`. An existing branch
-    /// is overwritten.
-    fn write_branch(
-        &self,
-        _repo: &RepoName,
-        _branch: &str,
-        _base: &str,
-        _message: &str,
-        _files: &[RepoFile],
-    ) -> Result<()> {
+    /// Create or replace a branch. Fails, with the branch untouched, when its head is not the
+    /// expected one at that moment.
+    fn write_branch(&self, _repo: &RepoName, _write: &BranchWrite<'_>) -> Result<()> {
+        Err(not_supported())
+    }
+
+    /// Delete `branch`. Fails, with the branch untouched, when its head is not `expected` at that
+    /// moment.
+    fn delete_branch(&self, _repo: &RepoName, _branch: &str, _expected: &str) -> Result<()> {
         Err(not_supported())
     }
 
@@ -320,8 +343,8 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// Close a pull request and delete its `branch`.
-    fn close_pull(&self, _repo: &RepoName, _number: u64, _branch: &str) -> Result<()> {
+    /// Close a pull request. Idempotent.
+    fn close_pull(&self, _repo: &RepoName, _number: u64) -> Result<()> {
         Err(not_supported())
     }
 

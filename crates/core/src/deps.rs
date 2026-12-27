@@ -1,5 +1,5 @@
 //! `pult deps` (docs/spec.md §14): `deps.toml` (§2.7), the `uses:` references of each repository
-//! and the pull requests that would update them. [`apply`] opens them.
+//! and the pull requests that would update them, which `--apply` opens.
 
 mod apply;
 
@@ -20,7 +20,8 @@ use crate::domain::{ConnectionId, RepoName};
 use crate::forge::{self, Forge, ForgeError, Release, RepoFile, Snapshot};
 use crate::owners;
 
-pub use apply::{Action, Done, apply};
+use apply::apply;
+pub use apply::{Action, Done};
 
 /// A repository's own settings, read from its default branch (§2.7).
 const REPO_SETTINGS: &str = ".pult/deps.toml";
@@ -293,13 +294,17 @@ pub struct RepoPlan {
     pub pulls: Vec<PlannedPull>,
     /// Sorted by package.
     pub notes: Vec<Note>,
-    /// What [`apply`] did, in its order.
+    /// What `--apply` did, in its order.
     pub actions: Vec<Action>,
-    /// Why there is no plan, with `pulls` and `notes` empty, or why it could not be carried out.
+    /// Why the plan is missing or incomplete, or could not be carried out. Nothing is written for an
+    /// incomplete one: what it leaves out would look finished.
     pub error: Option<String>,
     /// The files the plan was made from.
     #[serde(skip)]
     snapshot: Option<Snapshot>,
+    /// The repository uses an action.
+    #[serde(skip)]
+    references: bool,
 }
 
 /// A stable release, newest version first in [`Releases`].
@@ -333,21 +338,34 @@ struct Target {
     sha: String,
 }
 
+/// What to do about one pin.
+#[derive(Default)]
+struct Outcome {
+    updates: Vec<Target>,
+    notes: Vec<String>,
+    /// What could not be found out.
+    problems: Vec<String>,
+}
+
 /// What to do about one pin (§14.3): at most one update inside the major version in use and one to
-/// a later major version, and notes.
+/// a later major version.
 fn updates_of(
     pin: &Pin,
     releases: &[Stable],
     published_until: Timestamp,
     commit: &dyn Fn(&str) -> forge::Result<Option<String>>,
-) -> forge::Result<(Vec<Target>, Vec<String>)> {
+) -> forge::Result<Outcome> {
     let mut notes = Vec::new();
+    let mut problems = Vec::new();
     let Some(parts) = numbers(&pin.tag) else {
         let what = match pin.tag.as_str() {
             "" => "pinned to a commit without a version".to_owned(),
             tag => format!("follows `{tag}`, which is not a version"),
         };
-        return Ok((vec![], vec![what]));
+        return Ok(Outcome {
+            notes: vec![what],
+            ..Outcome::default()
+        });
     };
     if releases.is_empty() {
         notes.push("publishes no releases".to_owned());
@@ -363,7 +381,13 @@ fn updates_of(
         None => {
             let sha = match &pin.sha {
                 Some(sha) => Some(sha.clone()),
-                None => commit(&pin.tag)?,
+                None => {
+                    let sha = commit(&pin.tag)?;
+                    if sha.is_none() {
+                        problems.push(format!("there is no tag `{}`", pin.tag));
+                    }
+                    sha
+                }
             };
             let mut found = None;
             // The tag's own releases first; a wrong comment can hide another one.
@@ -381,7 +405,7 @@ fn updates_of(
                 }
             }
             found.unwrap_or_else(|| {
-                if !releases.is_empty() {
+                if sha.is_some() && !releases.is_empty() {
                     notes.push(format!("the commit behind `{}` is not a release", pin.tag));
                 }
                 // Nothing with the same first number may replace it: that could be a step back.
@@ -407,7 +431,7 @@ fn updates_of(
                 tag: tag.to_owned(),
                 sha,
             }),
-            None => notes.push(format!("there is no tag `{tag}`")),
+            None => problems.push(format!("there is no tag `{tag}`")),
         }
         Ok(())
     };
@@ -425,13 +449,17 @@ fn updates_of(
         let day = r.published_at.strftime("%Y-%m-%d");
         notes.push(format!("`{}` of {day} is too new", r.tag));
     }
-    Ok((updates, notes))
+    Ok(Outcome {
+        updates,
+        notes,
+        problems,
+    })
 }
 
 /// Commits by lowercase package and tag, so each is asked for once.
 type Commits = Mutex<HashMap<(String, String), Option<String>>>;
 
-/// The pull requests and notes for one repository's `pins`.
+/// The pull requests for one repository's `pins`, notes, and what could not be found out.
 fn plan(
     forge: &dyn Forge,
     settings: &Settings,
@@ -439,9 +467,10 @@ fn plan(
     releases: &HashMap<String, Releases>,
     commits: &Commits,
     now: Timestamp,
-) -> Result<(Vec<PlannedPull>, Vec<Note>)> {
+) -> Result<(Vec<PlannedPull>, Vec<Note>, Vec<String>)> {
     let mut pulls: BTreeMap<String, Vec<Update>> = BTreeMap::new();
     let mut notes = Vec::new();
+    let mut problems = Vec::new();
     for (pin, places) in pins {
         let package = &pin.package;
         let mut note = |text| {
@@ -454,7 +483,7 @@ fn plan(
         let releases = match &releases[&package.0] {
             Ok(releases) => releases,
             Err(e) => {
-                note(e.clone());
+                problems.push(format!("{}: {e}", package.0));
                 continue;
             }
         };
@@ -479,10 +508,16 @@ fn plan(
                 .insert(key, found.clone());
             Ok(found)
         };
-        let (updates, texts) = updates_of(pin, releases, until, &commit)
+        let outcome = updates_of(pin, releases, until, &commit)
             .with_context(|| format!("reading the tags of {}", package.0))?;
-        texts.into_iter().for_each(&mut note);
-        for Target { kind, tag, sha } in updates {
+        outcome.notes.into_iter().for_each(&mut note);
+        problems.extend(
+            outcome
+                .problems
+                .into_iter()
+                .map(|p| format!("{}: {p}", package.0)),
+        );
+        for Target { kind, tag, sha } in outcome.updates {
             let part = match kind {
                 Kind::Major => "major",
                 _ => "non-major",
@@ -505,7 +540,8 @@ fn plan(
         .into_iter()
         .map(|(branch, updates)| PlannedPull { branch, updates })
         .collect();
-    Ok((pulls, notes))
+    problems.dedup();
+    Ok((pulls, notes, problems))
 }
 
 /// What a repository's files say.
@@ -581,8 +617,27 @@ fn in_scope(forge: &dyn Forge, scope: &[String], only: &[RepoName]) -> Result<Sc
 }
 
 /// The plans of every repository in the connections' scope that uses an action, sorted by
-/// connection and name. `only` narrows the scope to the repositories it names.
-pub fn report(
+/// connection and name. `only` narrows the scope to the repositories it names. With `write` the
+/// plans are carried out.
+pub fn run(
+    config: &Config,
+    config_dir: &Path,
+    connections: &[ConnectionId],
+    only: &[RepoName],
+    forges: &dyn ForgeProvider,
+    now: Timestamp,
+    write: bool,
+) -> Result<Vec<RepoPlan>> {
+    let mut plans = report(config, config_dir, connections, only, forges, now)?;
+    if write {
+        // Also where no reference is left: an open pull request may be.
+        apply(&mut plans, forges)?;
+    }
+    plans.retain(|p| p.references || !p.actions.is_empty() || p.error.is_some());
+    Ok(plans)
+}
+
+fn report(
     config: &Config,
     config_dir: &Path,
     connections: &[ConnectionId],
@@ -610,6 +665,7 @@ pub fn report(
             actions: vec![],
             error: Some(error),
             snapshot: None,
+            references: true,
         }));
 
         let read = |repo: &RepoName| -> Result<_> {
@@ -654,13 +710,12 @@ pub fn report(
             Err(e) => Ok(Err(e.clone())),
         });
         for ((repo, read), planned) in work.into_iter().zip(planned) {
-            let snapshot = match read {
-                Ok(read) if read.pins.is_empty() => continue,
-                Ok(read) => Some(read.snapshot),
-                Err(_) => None,
-            };
+            let references = read.as_ref().map_or(true, |r| !r.pins.is_empty());
             let (pulls, notes, error) = match planned? {
-                Ok((pulls, notes)) => (pulls, notes, None),
+                Ok((pulls, notes, problems)) => {
+                    let error = (!problems.is_empty()).then(|| problems.join("; "));
+                    (pulls, notes, error)
+                }
                 Err(e) => (vec![], vec![], Some(e)),
             };
             plans.push(RepoPlan {
@@ -670,7 +725,8 @@ pub fn report(
                 notes,
                 actions: vec![],
                 error,
-                snapshot,
+                snapshot: read.ok().map(|r| r.snapshot),
+                references,
             });
         }
         plans[first..].sort_by_key(|p| p.repo.0.to_ascii_lowercase());
@@ -744,7 +800,7 @@ mod tests {
     }
 
     fn try_report(forge: &FakeForge, default: &str, only: &[&str]) -> Result<Vec<RepoPlan>> {
-        report_scope(forge, default, &["example/*"], only)
+        report_scope(forge, default, &["example/*"], only, false)
     }
 
     fn report_scope(
@@ -752,6 +808,7 @@ mod tests {
         default: &str,
         scope: &[&str],
         only: &[&str],
+        write: bool,
     ) -> Result<Vec<RepoPlan>> {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("deps.toml"), default).unwrap();
@@ -768,7 +825,7 @@ mod tests {
         };
         let only: Vec<RepoName> = only.iter().map(|r| repo(r)).collect();
         let now = NOW.parse().unwrap();
-        report(&config, dir.path(), &[conn], &only, forge, now)
+        super::run(&config, dir.path(), &[conn], &only, forge, now, write)
     }
 
     /// The plan of the only repository, one line per update and note.
@@ -928,8 +985,10 @@ mod tests {
         let without = |uses: &str| {
             let mut forge = forge(uses, &[]);
             forge.all_releases.insert(repo("octo-org/tool"), vec![]);
-            let key = (repo("octo-org/tool"), "v1.0.0".to_owned());
-            forge.tags.insert(key, sha('1'));
+            for tag in ["v1", "v1.0.0"] {
+                let key = (repo("octo-org/tool"), tag.to_owned());
+                forge.tags.insert(key, sha('1'));
+            }
             lines(&forge)
         };
         let none = "octo-org/tool: publishes no releases";
@@ -957,14 +1016,13 @@ mod tests {
     fn says_why_a_reference_cannot_be_updated() {
         let workflow = format!(
             "- uses: octo-org/tool@{} # v1.2.0\n- uses: octo-org/tool@main\n\
-             - uses: octo-org/gone@v1\n- uses: octo-org/tool@{}",
+             - uses: octo-org/tool@{}",
             sha('9'),
             sha('8'),
         );
         assert_eq!(
             lines(&forge(&workflow, &TOOL[2..])),
             [
-                "octo-org/gone: not found, or not readable",
                 "octo-org/tool: follows `main`, which is not a version",
                 "octo-org/tool: pinned to a commit without a version",
                 "octo-org/tool: the pinned commit is not the one of `v1.2.0`",
@@ -1095,7 +1153,7 @@ mod tests {
         forge.fail(Call::Repositories("alice".into()), denied());
         let error = |e: &str| Some(e.to_owned());
         assert_eq!(
-            rows(report_scope(&forge, DEFAULT, scope, &[]).unwrap()),
+            rows(report_scope(&forge, DEFAULT, scope, &[], false).unwrap()),
             [
                 ("alice/*".into(), error("forge denied access: HTTP 403")),
                 ("example/app".into(), None),
@@ -1107,7 +1165,7 @@ mod tests {
             ]
         );
         // Asked for one repository, the others' troubles stay out.
-        let one = |name| rows(report_scope(&forge, DEFAULT, scope, &[name]).unwrap());
+        let one = |name| rows(report_scope(&forge, DEFAULT, scope, &[name], false).unwrap());
         assert_eq!(one("example/app"), [("example/app".into(), None)]);
         assert_eq!(
             one("octo-org/gone"),
@@ -1134,11 +1192,18 @@ mod tests {
         assert_eq!(names, ["a/c", "a/e"]);
     }
 
-    /// One run with `--apply`: what happened, per branch.
+    /// One run with `--apply`, whose every repository is `example/app`.
+    fn write(forge: &FakeForge) -> Vec<RepoPlan> {
+        report_scope(forge, DEFAULT, &["example/*"], &[], true).unwrap()
+    }
+
+    /// What such a run did, per branch.
     fn run(forge: &FakeForge) -> Vec<String> {
-        let mut plans = try_report(forge, DEFAULT, &[]).unwrap();
-        apply(&mut plans, forge).unwrap();
-        assert_eq!(plans[0].error, None);
+        let plans = write(forge);
+        let Some(plan) = plans.first() else {
+            return vec![];
+        };
+        assert_eq!(plan.error, None);
         let line = |a: &Action| {
             let branch = a.branch.trim_start_matches("pult/");
             let number = a
@@ -1147,7 +1212,29 @@ mod tests {
                 .map_or("", |u| u.rsplit('/').next().unwrap());
             format!("{branch} {:?} {number}", a.done)
         };
-        plans[0].actions.iter().map(line).collect()
+        plan.actions.iter().map(line).collect()
+    }
+
+    /// The error of such a run, and that it wrote nothing.
+    fn refused(forge: &FakeForge) -> String {
+        let before = writes(forge);
+        let error = write(forge).remove(0).error.unwrap();
+        assert_eq!(writes(forge), before);
+        error
+    }
+
+    fn writes(forge: &FakeForge) -> usize {
+        let is_write = |c: &&Call| {
+            matches!(
+                c,
+                Call::WriteBranch(..)
+                    | Call::DeleteBranch(..)
+                    | Call::CreatePull(..)
+                    | Call::EditPull(..)
+                    | Call::ClosePull(..)
+            )
+        };
+        forge.calls().iter().filter(is_write).count()
     }
 
     fn publish(forge: &mut FakeForge, tag: &str, commit: char) {
@@ -1167,6 +1254,15 @@ mod tests {
     }
 
     const BRANCH: &str = "pult/group/actions/non-major";
+
+    /// Someone else pushes to the bot's branch.
+    fn push(forge: &FakeForge) {
+        forge
+            .written
+            .lock()
+            .unwrap()
+            .push(&repo("example/app"), BRANCH);
+    }
 
     fn branch() -> (RepoName, String) {
         (repo("example/app"), BRANCH.to_owned())
@@ -1212,7 +1308,7 @@ mod tests {
         );
         assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
 
-        forge.written.lock().unwrap().pulls[0].conflict = true;
+        forge.written.lock().unwrap().pulls[0].conflict = Some(true);
         assert_eq!(run(&forge), ["group/actions/non-major Updated 1"]);
         assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
     }
@@ -1251,27 +1347,8 @@ mod tests {
     #[test]
     fn leaves_a_branch_with_foreign_commits_alone() {
         let mut forge = with_open_pull();
-        forge
-            .written
-            .lock()
-            .unwrap()
-            .branches
-            .get_mut(&branch())
-            .unwrap()
-            .1 = false;
+        push(&forge);
         publish(&mut forge, "v1.2.0", '3');
-        let writes = |forge: &FakeForge| {
-            let is_write = |c: &Call| {
-                matches!(
-                    c,
-                    Call::WriteBranch(..)
-                        | Call::CreatePull(..)
-                        | Call::EditPull(..)
-                        | Call::ClosePull(..)
-                )
-            };
-            forge.calls().iter().filter(|c| is_write(c)).count()
-        };
         let before = writes(&forge);
         assert_eq!(
             run(&forge),
@@ -1321,18 +1398,98 @@ mod tests {
 
     #[test]
     fn goes_on_after_a_run_that_broke_off() {
+        let app = || repo("example/app");
+        let broken = |forge: &FakeForge, call| {
+            forge.fail(call, ForgeError::Other(anyhow::anyhow!("HTTP 500")));
+            assert_eq!(write(forge)[0].error.as_deref(), Some("HTTP 500"));
+        };
         let mut forge = forge("uses: octo-org/tool@v1.1.0", &[]);
         publish(&mut forge, "v1.1.0", '1');
-        let boom = || ForgeError::Other(anyhow::anyhow!("HTTP 500"));
-        forge.fail(Call::CreatePull(repo("example/app"), BRANCH.into()), boom());
-        let mut plans = try_report(&forge, DEFAULT, &[]).unwrap();
-        apply(&mut plans, &forge).unwrap();
-        assert_eq!(plans[0].error.as_deref(), Some("HTTP 500"));
+        broken(&forge, Call::CreatePull(app(), BRANCH.into()));
         assert_eq!(run(&forge), ["group/actions/non-major Opened 1"]);
 
         publish(&mut forge, "v1.1.1", '2');
-        forge.fail(Call::EditPull(repo("example/app"), 1), boom());
-        apply(&mut try_report(&forge, DEFAULT, &[]).unwrap(), &forge).unwrap();
+        broken(&forge, Call::EditPull(app(), 1));
         assert_eq!(run(&forge), ["group/actions/non-major Updated 1"]);
+
+        set_workflow(&mut forge, "");
+        broken(&forge, Call::DeleteBranch(app(), BRANCH.into()));
+        assert!(
+            forge.written.lock().unwrap().pulls[0]
+                .body
+                .contains("v1.1.1")
+        );
+        assert_eq!(run(&forge), ["group/actions/non-major Closed 1"]);
+        assert!(forge.written.lock().unwrap().branches.is_empty());
+    }
+
+    #[test]
+    fn a_push_in_the_middle_of_a_run_wins() {
+        let race = |forge: &FakeForge| {
+            forge.written.lock().unwrap().race = true;
+            let error = write(forge).remove(0).error.unwrap();
+            assert_eq!(error, "the branch has moved");
+            let written = forge.written.lock().unwrap();
+            assert_eq!(written.branches[&branch()].1.commit, "theirs");
+            assert!(written.pulls[0].open);
+            assert!(written.pulls[0].body.contains("v1.1.1"), "says what it was");
+        };
+        let mut to_update = with_open_pull();
+        publish(&mut to_update, "v1.2.0", '3');
+        race(&to_update);
+        assert_eq!(run(&to_update), ["group/actions/non-major Foreign 1"]);
+        let mut to_close = with_open_pull();
+        set_workflow(&mut to_close, "");
+        race(&to_close);
+        assert_eq!(run(&to_close), ["group/actions/non-major Foreign 1"]);
+    }
+
+    #[test]
+    fn writes_nothing_for_an_incomplete_plan() {
+        let mut forge = with_open_pull();
+        let tool = repo("octo-org/tool");
+        let releases = forge.all_releases.remove(&tool).unwrap();
+        assert_eq!(refused(&forge), "octo-org/tool: not found, or not readable");
+        forge.all_releases.insert(tool.clone(), releases);
+        let tag = forge.tags.remove(&(tool, "v1.1.1".to_owned())).unwrap();
+        assert_eq!(refused(&forge), "octo-org/tool: there is no tag `v1.1.1`");
+        forge
+            .tags
+            .insert((repo("octo-org/tool"), "v1.1.1".to_owned()), tag);
+        assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
+
+        set_workflow(&mut forge, "uses: octo-org/tool@v1");
+        assert_eq!(refused(&forge), "octo-org/tool: there is no tag `v1`");
+    }
+
+    #[test]
+    fn closes_the_pull_request_when_no_reference_is_left() {
+        let mut forge = with_open_pull();
+        set_workflow(&mut forge, "steps: []");
+        assert_eq!(run(&forge), ["group/actions/non-major Closed 1"]);
+        assert!(write(&forge).is_empty(), "nothing to tell any more");
+    }
+
+    #[test]
+    fn a_declined_version_stays_declined_in_another_group() {
+        let mut forge = with_open_pull();
+        forge.written.lock().unwrap().pulls[0].open = false;
+        let moved = file(
+            REPO_SETTINGS,
+            "[groups.other]\npackages = [\"octo-org/tool\"]",
+        );
+        forge
+            .files
+            .get_mut(&repo("example/app"))
+            .unwrap()
+            .push(moved);
+        assert_eq!(run(&forge), ["group/other/non-major Skipped "]);
+    }
+
+    #[test]
+    fn an_unknown_conflict_state_is_not_called_unchanged() {
+        let forge = with_open_pull();
+        forge.written.lock().unwrap().pulls[0].conflict = None;
+        assert_eq!(run(&forge), ["group/actions/non-major Pending 1"]);
     }
 }

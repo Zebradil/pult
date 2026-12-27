@@ -1,14 +1,18 @@
 //! Branches and pull requests of the dependency bot (spec §14.6). Every write needs a GitHub App:
 //! only its commits can be told from a person's.
 
+use std::time::Duration;
+
 use anyhow::{Context as _, anyhow};
 use pult_core::domain::RepoName;
-use pult_core::forge::{RepoFile, Result};
+use pult_core::forge::{BranchHead, BranchWrite, Result};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::adoption::{path, segment};
+use crate::adoption::path;
 use crate::client::Client;
+use crate::overview::{Answer, PageInfo, answer, failed};
 use crate::pulls::User;
 
 #[derive(Deserialize)]
@@ -34,10 +38,57 @@ struct Commit {
     parents: Vec<Sha>,
 }
 
+/// Unmerged ones only: merged pull requests have a state of their own.
+const DECLINED: &str = "query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: [CLOSED], first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { headRefName isCrossRepository body }
+    }
+  }
+}";
+
+const REPOSITORY_ID: &str = "query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { id }
+}";
+
+/// Unlike the REST calls it changes a branch only while its head is `beforeOid`.
+const UPDATE_REFS: &str = "mutation($id: ID!, $refs: [RefUpdate!]!) {
+  updateRefs(input: {repositoryId: $id, refUpdates: $refs}) { clientMutationId }
+}";
+
+/// In [`UPDATE_REFS`]: the branch does not exist, before or after.
+const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
+
 #[derive(Deserialize)]
+struct Found<T> {
+    repository: Option<T>,
+}
+
+#[derive(Deserialize)]
+struct Id {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosedPulls {
+    pull_requests: ClosedPage,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosedPage {
+    page_info: PageInfo,
+    nodes: Vec<ClosedPull>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ClosedPull {
-    merged_at: Option<String>,
-    body: Option<String>,
+    head_ref_name: String,
+    is_cross_repository: bool,
+    body: String,
 }
 
 #[derive(Deserialize)]
@@ -60,22 +111,70 @@ fn base(repo: &RepoName) -> String {
     format!("/repos/{}", path(&repo.0))
 }
 
+/// A GraphQL answer about `repo`, without any error.
+fn ask<T: DeserializeOwned>(
+    client: &Client,
+    repo: &RepoName,
+    query: &str,
+    mut variables: serde_json::Value,
+) -> Result<T> {
+    let (owner, name) = repo.0.split_once('/').unwrap_or_default();
+    if query.contains("$owner") {
+        variables["owner"] = owner.into();
+        variables["name"] = name.into();
+    }
+    let answer: Answer<T> = answer(client, owner, query, variables)?;
+    match answer.data {
+        Some(data) if answer.errors.is_empty() => Ok(data),
+        _ => Err(failed(&answer.errors)),
+    }
+}
+
 pub(crate) fn declined_pulls(
     client: &Client,
     repo: &RepoName,
-    branch: &str,
+    prefix: &str,
 ) -> Result<Vec<String>> {
-    let owner = repo.0.split('/').next().unwrap_or_default();
-    let pulls: Vec<ClosedPull> = client.get_all(&format!(
-        "{}/pulls?state=closed&per_page=100&head={}",
-        base(repo),
-        segment(&format!("{owner}:{branch}"))
-    ))?;
-    Ok(pulls
-        .into_iter()
-        .filter(|p| p.merged_at.is_none())
-        .filter_map(|p| p.body)
-        .collect())
+    let mut bodies = Vec::new();
+    let mut after = None;
+    loop {
+        let found: Found<ClosedPulls> = ask(client, repo, DECLINED, json!({"after": after}))?;
+        let page = found
+            .repository
+            .with_context(|| format!("{} is gone", repo.0))?
+            .pull_requests;
+        bodies.extend(
+            page.nodes
+                .into_iter()
+                .filter(|p| !p.is_cross_repository && p.head_ref_name.starts_with(prefix))
+                .map(|p| p.body),
+        );
+        if !page.page_info.has_next_page {
+            return Ok(bodies);
+        }
+        after = page.page_info.end_cursor;
+    }
+}
+
+/// Move `branch` from one commit to another, [`NO_COMMIT`] standing for no branch.
+fn move_branch(
+    client: &Client,
+    repo: &RepoName,
+    branch: &str,
+    before: &str,
+    after: &str,
+) -> Result<()> {
+    let found: Found<Id> = ask(client, repo, REPOSITORY_ID, json!({}))?;
+    let Id { id } = found
+        .repository
+        .with_context(|| format!("{} is gone", repo.0))?;
+    let refs = json!([{
+        "name": format!("refs/heads/{branch}"),
+        "beforeOid": before,
+        "afterOid": after,
+        "force": true,
+    }]);
+    ask::<serde_json::Value>(client, repo, UPDATE_REFS, json!({"id": id, "refs": refs})).map(drop)
 }
 
 fn head(client: &Client, repo: &RepoName, branch: &str) -> Result<Option<String>> {
@@ -86,11 +185,7 @@ fn head(client: &Client, repo: &RepoName, branch: &str) -> Result<Option<String>
 
 /// GitHub signs a commit an App makes through the API: the App's bot is the author, `web-flow` the
 /// committer. A commit pushed with Git has another committer, also when it copies the author.
-pub(crate) fn branch_is_own(
-    client: &Client,
-    repo: &RepoName,
-    branch: &str,
-) -> Result<Option<bool>> {
+pub(crate) fn branch(client: &Client, repo: &RepoName, branch: &str) -> Result<Option<BranchHead>> {
     let me = client.bot_login()?;
     let Some(sha) = head(client, repo, branch)? else {
         return Ok(None);
@@ -99,32 +194,45 @@ pub(crate) fn branch_is_own(
         .get_json(&format!("{}/commits/{sha}", base(repo)))?
         .with_context(|| format!("{}: commit {sha} is gone", repo.0))?;
     let is = |user: Option<User>, login: &str| user.is_some_and(|u| u.login == login);
-    Ok(Some(
-        is(commit.author, &me) && is(commit.committer, "web-flow") && commit.parents.len() == 1,
-    ))
+    let own =
+        is(commit.author, &me) && is(commit.committer, "web-flow") && commit.parents.len() == 1;
+    Ok(Some(BranchHead { commit: sha, own }))
 }
 
-pub(crate) fn has_conflict(client: &Client, repo: &RepoName, number: u64) -> Result<bool> {
-    let pull: Pull = client
-        .get_json(&format!("{}/pulls/{number}", base(repo)))?
-        .with_context(|| format!("{}#{number} is gone", repo.0))?;
-    Ok(pull.mergeable == Some(false))
+/// Seconds between two looks at a conflict state GitHub is still computing.
+const RETRIES: [u64; 2] = [1, 2];
+
+pub(crate) fn has_conflict(client: &Client, repo: &RepoName, number: u64) -> Result<Option<bool>> {
+    let look = || -> Result<Option<bool>> {
+        let pull: Pull = client
+            .get_json(&format!("{}/pulls/{number}", base(repo)))?
+            .with_context(|| format!("{}#{number} is gone", repo.0))?;
+        Ok(pull.mergeable.map(|m| !m))
+    };
+    // The first look makes GitHub start.
+    let mut conflict = look()?;
+    for seconds in RETRIES {
+        if conflict.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(seconds));
+        conflict = look()?;
+    }
+    Ok(conflict)
 }
 
 // shortcut: a written file loses its executable bit; keep the mode once pult edits scripts.
 pub(crate) fn write_branch(
     client: &Client,
     repo: &RepoName,
-    branch: &str,
-    base_commit: &str,
-    message: &str,
-    files: &[RepoFile],
+    write: &BranchWrite<'_>,
 ) -> Result<()> {
     let git = format!("{}/git", base(repo));
     let onto: GitCommit = client
-        .get_json(&format!("{git}/commits/{base_commit}"))?
-        .with_context(|| format!("{}: commit {base_commit} is gone", repo.0))?;
-    let entries: Vec<_> = files
+        .get_json(&format!("{git}/commits/{}", write.base))?
+        .with_context(|| format!("{}: commit {} is gone", repo.0, write.base))?;
+    let entries: Vec<_> = write
+        .files
         .iter()
         .map(|f| json!({"path": f.path, "mode": "100644", "type": "blob", "content": f.text}))
         .collect();
@@ -135,20 +243,19 @@ pub(crate) fn write_branch(
     // Without an author GitHub signs the commit as the App's bot.
     let commit: Sha = client.post(
         &format!("{git}/commits"),
-        &json!({"message": message, "tree": tree.sha, "parents": [base_commit]}),
+        &json!({"message": write.message, "tree": tree.sha, "parents": [write.base]}),
     )?;
-    let sha = commit.sha;
-    if head(client, repo, branch)?.is_some() {
-        client.patch_json(
-            &format!("{git}/refs/heads/{}", path(branch)),
-            &json!({"sha": sha, "force": true}),
-        )
-    } else {
-        let create = json!({"ref": format!("refs/heads/{branch}"), "sha": sha});
-        client
-            .post::<serde_json::Value>(&format!("{git}/refs"), &create)
-            .map(drop)
-    }
+    let before = write.expected.unwrap_or(NO_COMMIT);
+    move_branch(client, repo, write.branch, before, &commit.sha)
+}
+
+pub(crate) fn delete_branch(
+    client: &Client,
+    repo: &RepoName,
+    branch: &str,
+    expected: &str,
+) -> Result<()> {
+    move_branch(client, repo, branch, expected, NO_COMMIT)
 }
 
 pub(crate) fn create_pull(
@@ -179,15 +286,9 @@ pub(crate) fn edit_pull(
     client.patch_json(&format!("{}/pulls/{number}", base(repo)), &edit)
 }
 
-pub(crate) fn close_pull(
-    client: &Client,
-    repo: &RepoName,
-    number: u64,
-    branch: &str,
-) -> Result<()> {
+pub(crate) fn close_pull(client: &Client, repo: &RepoName, number: u64) -> Result<()> {
     client.patch_json(
         &format!("{}/pulls/{number}", base(repo)),
         &json!({"state": "closed"}),
-    )?;
-    client.delete(&format!("{}/git/refs/heads/{}", base(repo), path(branch)))
+    )
 }

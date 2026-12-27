@@ -35,17 +35,15 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     let connections = select(&config, &args.connection)?;
     let only: Vec<RepoName> = args.repos.iter().cloned().map(RepoName).collect();
     let forges = Forges::new(&config);
-    let mut plans = deps::report(
+    let plans = deps::run(
         &config,
         &config_dir,
         &connections,
         &only,
         &forges,
         Timestamp::now(),
+        args.apply,
     )?;
-    if args.apply {
-        deps::apply(&mut plans, &forges)?;
-    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&plans)?);
     } else {
@@ -67,7 +65,12 @@ fn render(plans: &[RepoPlan]) -> String {
         line(0, plan.repo.0.clone());
         if let Some(e) = &plan.error {
             line(2, format!("error: {e}"));
-        } else if plan.pulls.is_empty() && plan.notes.is_empty() && plan.actions.is_empty() {
+        }
+        if plan.error.is_none()
+            && plan.pulls.is_empty()
+            && plan.notes.is_empty()
+            && plan.actions.is_empty()
+        {
             line(2, "up to date".to_owned());
         }
         for pull in &plan.pulls {
@@ -87,6 +90,7 @@ fn render(plans: &[RepoPlan]) -> String {
                 Done::Opened => "opened",
                 Done::Updated => "updated",
                 Done::Unchanged => "already up to date",
+                Done::Pending => "unchanged, GitHub is still checking it for conflicts",
                 Done::Closed => "closed, nothing left to update",
                 Done::Foreign => "left alone, someone else pushed to its branch",
                 Done::Skipped => "skipped, closed earlier without a merge",
