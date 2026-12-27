@@ -1,0 +1,134 @@
+name: OCI image
+
+# Builds `packages.x86_64-linux.image` of flake.nix and publishes it as ghcr.io/zebradil/pult: a push to main
+# gives sha-<short> and latest, a tag vX.Y.Z gives X.Y.Z. Pull requests build and smoke-test it only.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/oci.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/**'
+      - 'flake.lock'
+      - 'flake.nix'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Name the flake gives the image on `docker load`.
+  LOCAL_IMAGE: pult:nix
+
+jobs:
+  build:
+    name: Build image
+    # Fork pull requests never reach the homelab runner.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.HOMELAB_RUNNER }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Nix
+        uses: zebradil/nix-ci/.github/actions/setup-nix@a980f21c01f6e5e0b7d11f33322c82ccc2663a6b # v6.3.0
+
+      - name: Build image
+        run: |
+          set -euo pipefail
+          target=.#packages.x86_64-linux.image
+          if [[ -n "${NIX_CI_STORE:-}" ]]; then
+            image=$(nix build -L --store "$NIX_CI_STORE" --eval-store auto --no-link --print-out-paths "$target")
+            # The runner's pinned SSH store can return unsigned build outputs.
+            nix copy --from "$NIX_CI_STORE" --no-check-sigs "$image"
+          else
+            image=$(nix build -L --no-link --print-out-paths "$target")
+          fi
+          "$image" > "$RUNNER_TEMP/image.tar"
+
+      - name: Upload image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+
+  # Homelab runners cannot `docker run`, so the smoke test and the push run here.
+  smoke-and-push:
+    name: Smoke-test and push image
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+
+      - name: Load image
+        run: docker load -i "$RUNNER_TEMP/image.tar"
+
+      - name: Smoke-test image
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/config"
+          # Nothing listens on the API address, so the refresh fails and the page has to say so.
+          cat > "$RUNNER_TEMP/config/pult.toml" <<'EOF'
+          [connections.github]
+          forge = "github"
+          api_url = "http://127.0.0.1:9"
+          token = { env = "TOKEN" }
+          scope = ["octo-org/*"]
+          EOF
+          # As restricted as in the cluster: read-only root, no capabilities, one writable directory.
+          docker run -d --name pult --read-only --cap-drop ALL -e TOKEN=none -p 127.0.0.1:8080:8080 \
+            --tmpfs /state:uid=65532,gid=65532 -v "$RUNNER_TEMP/config:/config:ro" "$LOCAL_IMAGE"
+          for _ in $(seq 20); do
+            sleep 1
+            if curl -fsS http://127.0.0.1:8080/ | grep 'Last refresh failed' > /dev/null; then
+              docker rm -f pult
+              exit 0
+            fi
+          done
+          docker logs pult
+          exit 1
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/zebradil/pult
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Log in to the registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            docker tag "$LOCAL_IMAGE" "$tag"
+            docker push "$tag"
+          done <<<"$TAGS"

@@ -749,6 +749,9 @@ what needs the user. It writes nothing to a forge.
 There is no login. Whatever exposes the address beyond the machine must control access, because the page names private
 repositories.
 
+The image `ghcr.io/zebradil/pult` runs `pult serve` on port 8080 as user 65532, reads the config directory from `/config`
+and needs a writable `/state`. The store there is only the snapshot of §13.2, so it may be lost with the container.
+
 ### 13.1 Data
 
 Per repository: checks of the default branch's head, open pull requests with the checks of their head commit, the
