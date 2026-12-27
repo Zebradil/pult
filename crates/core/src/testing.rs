@@ -10,7 +10,8 @@ use crate::domain::{
     ConnectionId, Permission, PullFacts, RepoName, SubjectKind, Team, Thread, ThreadId, WorkflowRun,
 };
 use crate::forge::{
-    Forge, ForgeError, OpenPull, Overview, Poll, PollCursor, Release, RepoFile, Repository, Result,
+    BranchHead, BranchWrite, Forge, ForgeError, OpenPull, Overview, Poll, PollCursor, Release,
+    RepoFile, Repository, Result, Snapshot,
 };
 
 /// One call to [`FakeForge`], with its arguments.
@@ -30,10 +31,66 @@ pub enum Call {
     WorkflowFiles(RepoName),
     LatestRelease(RepoName),
     Files(RepoName),
+    DeclinedPulls(RepoName),
+    Branch(RepoName, String),
+    HasConflict(RepoName, u64),
+    WriteBranch(RepoName, String),
+    DeleteBranch(RepoName, String),
+    CreatePull(RepoName, String),
+    EditPull(RepoName, u64),
     Releases(RepoName),
     TagCommit(RepoName, String),
     OpenPulls(RepoName),
     Overview(Vec<String>),
+}
+
+/// A pull request [`FakeForge`] was asked to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakePull {
+    pub repo: RepoName,
+    pub branch: String,
+    pub title: String,
+    pub body: String,
+    pub open: bool,
+    pub merged: bool,
+    /// pult closed it, by deleting its branch.
+    pub closed_by_pult: bool,
+    pub conflict: Option<bool>,
+}
+
+/// What [`FakeForge`] was asked to write; tests change it to play the other side.
+#[derive(Debug, Default)]
+pub struct Written {
+    /// Pull request `n` is at `n - 1`.
+    pub pulls: Vec<FakePull>,
+    /// Files of the head commit, and the head.
+    pub branches: HashMap<(RepoName, String), (Vec<RepoFile>, BranchHead)>,
+    /// Someone pushes to a branch right before the next write to it.
+    pub race: bool,
+}
+
+impl Written {
+    /// Someone else pushes to `branch`.
+    pub fn push(&mut self, repo: &RepoName, branch: &str) {
+        let head = BranchHead {
+            commit: "theirs".to_owned(),
+            own: false,
+        };
+        let key = (repo.clone(), branch.to_owned());
+        self.branches.insert(key, (Vec::new(), head));
+    }
+
+    /// The atomic check of a real forge.
+    fn check(&mut self, repo: &RepoName, branch: &str, expected: Option<&str>) -> Result<()> {
+        if std::mem::take(&mut self.race) {
+            self.push(repo, branch);
+        }
+        let head = self.branches.get(&(repo.clone(), branch.to_owned()));
+        match head.map(|(_, h)| h.commit.as_str()) == expected {
+            true => Ok(()),
+            false => Err(ForgeError::Other(anyhow::anyhow!("the branch has moved"))),
+        }
+    }
 }
 
 /// A `Forge` over canned data that logs every call. Set the public fields before use; script
@@ -69,6 +126,8 @@ pub struct FakeForge {
     pub open_pulls: HashMap<RepoName, Vec<OpenPull>>,
     /// `overview`, by scope entry.
     pub overviews: HashMap<String, Overview>,
+    /// The dependency bot's branches and pull requests.
+    pub written: Mutex<Written>,
     polls: Mutex<VecDeque<Result<Poll>>>,
     failures: Mutex<Vec<(Call, ForgeError)>>,
     calls: Mutex<Vec<Call>>,
@@ -185,12 +244,100 @@ impl Forge for FakeForge {
         Ok(self.releases.get(repo).cloned())
     }
 
-    fn files(&self, repo: &RepoName, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+    fn files(&self, repo: &RepoName, wanted: &dyn Fn(&str) -> bool) -> Result<Snapshot> {
         self.record(Call::Files(repo.clone()))?;
         let mut files = self.files.get(repo).cloned().unwrap_or_default();
         files.retain(|f| wanted(&f.path));
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(files)
+        let commit = "head".to_owned();
+        Ok(Snapshot { commit, files })
+    }
+
+    fn declined_pulls(&self, repo: &RepoName, prefix: &str) -> Result<Vec<String>> {
+        self.record(Call::DeclinedPulls(repo.clone()))?;
+        let written = self.written.lock().unwrap();
+        let declined = written
+            .pulls
+            .iter()
+            .filter(|p| p.repo == *repo && p.branch.starts_with(prefix))
+            .filter(|p| !p.open && !p.merged && !p.closed_by_pult);
+        Ok(declined.map(|p| p.body.clone()).collect())
+    }
+
+    fn branch(&self, repo: &RepoName, branch: &str) -> Result<Option<BranchHead>> {
+        self.record(Call::Branch(repo.clone(), branch.to_owned()))?;
+        let key = (repo.clone(), branch.to_owned());
+        let written = self.written.lock().unwrap();
+        Ok(written.branches.get(&key).map(|(_, head)| head.clone()))
+    }
+
+    fn has_conflict(&self, repo: &RepoName, number: u64) -> Result<Option<bool>> {
+        self.record(Call::HasConflict(repo.clone(), number))?;
+        Ok(self.written.lock().unwrap().pulls[number as usize - 1].conflict)
+    }
+
+    fn write_branch(&self, repo: &RepoName, write: &BranchWrite<'_>) -> Result<()> {
+        self.record(Call::WriteBranch(repo.clone(), write.branch.to_owned()))?;
+        assert_eq!(write.base, "head", "the commit the plan was made from");
+        let mut written = self.written.lock().unwrap();
+        written.check(repo, write.branch, write.expected)?;
+        let head = BranchHead {
+            commit: format!("own-{}", self.calls.lock().unwrap().len()),
+            own: true,
+        };
+        let key = (repo.clone(), write.branch.to_owned());
+        written.branches.insert(key, (write.files.to_vec(), head));
+        for p in &mut written.pulls {
+            if p.repo == *repo && p.branch == write.branch {
+                p.conflict = Some(false);
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_branch(&self, repo: &RepoName, branch: &str, expected: &str) -> Result<()> {
+        self.record(Call::DeleteBranch(repo.clone(), branch.to_owned()))?;
+        let mut written = self.written.lock().unwrap();
+        written.check(repo, branch, Some(expected))?;
+        written.branches.remove(&(repo.clone(), branch.to_owned()));
+        // As GitHub does.
+        for p in &mut written.pulls {
+            if p.open && p.repo == *repo && p.branch == branch {
+                p.open = false;
+                p.closed_by_pult = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn create_pull(
+        &self,
+        repo: &RepoName,
+        branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String> {
+        self.record(Call::CreatePull(repo.clone(), branch.to_owned()))?;
+        let mut written = self.written.lock().unwrap();
+        written.pulls.push(FakePull {
+            repo: repo.clone(),
+            branch: branch.to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            open: true,
+            merged: false,
+            closed_by_pult: false,
+            conflict: Some(false),
+        });
+        Ok(format!("https://example.test/{}", written.pulls.len()))
+    }
+
+    fn edit_pull(&self, repo: &RepoName, number: u64, title: &str, body: &str) -> Result<()> {
+        self.record(Call::EditPull(repo.clone(), number))?;
+        let pull = &mut self.written.lock().unwrap().pulls[number as usize - 1];
+        pull.title = title.to_owned();
+        pull.body = body.to_owned();
+        Ok(())
     }
 
     fn releases(&self, repo: &RepoName) -> Result<Option<Vec<Release>>> {
@@ -209,7 +356,22 @@ impl Forge for FakeForge {
 
     fn open_pulls(&self, repo: &RepoName) -> Result<Vec<OpenPull>> {
         self.record(Call::OpenPulls(repo.clone()))?;
-        Ok(self.open_pulls.get(repo).cloned().unwrap_or_default())
+        let mut pulls = self.open_pulls.get(repo).cloned().unwrap_or_default();
+        let written = self.written.lock().unwrap();
+        for (i, p) in written.pulls.iter().enumerate() {
+            if p.open && p.repo == *repo {
+                pulls.push(OpenPull {
+                    number: i as u64 + 1,
+                    title: p.title.clone(),
+                    url: format!("https://example.test/{}", i + 1),
+                    branch: p.branch.clone(),
+                    head_repo: Some(repo.clone()),
+                    author: "pult[bot]".to_owned(),
+                    body: p.body.clone(),
+                });
+            }
+        }
+        Ok(pulls)
     }
 
     fn overview(&self, scope: &[String]) -> Result<Overview> {

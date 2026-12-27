@@ -48,14 +48,14 @@ const OWNER: &str = "query($owner: String!, $first: Int!, $after: String) {
 }";
 
 #[derive(Deserialize)]
-struct Answer<T> {
-    data: Option<T>,
+pub(crate) struct Answer<T> {
+    pub(crate) data: Option<T>,
     #[serde(default)]
-    errors: Vec<Error>,
+    pub(crate) errors: Vec<Error>,
 }
 
 #[derive(Deserialize)]
-struct Error {
+pub(crate) struct Error {
     #[serde(rename = "type")]
     kind: Option<String>,
     message: String,
@@ -81,9 +81,9 @@ struct Page {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PageInfo {
-    has_next_page: bool,
-    end_cursor: Option<String>,
+pub(crate) struct PageInfo {
+    pub(crate) has_next_page: bool,
+    pub(crate) end_cursor: Option<String>,
 }
 
 /// GraphQL answers `null` for whatever it withholds, so nearly everything is optional.
@@ -307,6 +307,30 @@ fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Resul
     Ok(())
 }
 
+/// Ask GraphQL about `owner`'s repositories. Of the errors only an exhausted limit is handled.
+pub(crate) fn answer<T: DeserializeOwned>(
+    client: &Client,
+    owner: &str,
+    query: &str,
+    variables: serde_json::Value,
+) -> Result<Answer<T>> {
+    let body = json!({"query": query, "variables": variables});
+    let mut res = client.graphql(owner, &body)?;
+    let reset = rate_limit_reset(&res, Timestamp::now()).flatten();
+    let answer: Answer<T> = decode("POST graphql", &mut res)?;
+    let limited = |e: &Error| e.kind.as_deref() == Some("RATE_LIMITED");
+    if answer.errors.iter().any(limited) {
+        return Err(ForgeError::RateLimited { reset_at: reset });
+    }
+    Ok(answer)
+}
+
+/// The error for an answer that is no use.
+pub(crate) fn failed(errors: &[Error]) -> ForgeError {
+    let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+    anyhow!("GraphQL query failed: {}", messages.join("; ")).into()
+}
+
 /// Run a query. Errors next to data are partial answers and become warnings.
 fn query<T: DeserializeOwned>(
     client: &Client,
@@ -315,27 +339,14 @@ fn query<T: DeserializeOwned>(
     variables: serde_json::Value,
     out: &mut Overview,
 ) -> Result<T> {
-    let body = json!({"query": format!("{query}{FIELDS}"), "variables": variables});
-    let mut res = client.graphql(owner, &body)?;
-    let reset = rate_limit_reset(&res, Timestamp::now()).flatten();
-    let answer: Answer<T> = decode("POST graphql", &mut res)?;
-    if answer
-        .errors
-        .iter()
-        .any(|e| e.kind.as_deref() == Some("RATE_LIMITED"))
-    {
-        return Err(ForgeError::RateLimited { reset_at: reset });
-    }
+    let answer: Answer<T> = answer(client, owner, &format!("{query}{FIELDS}"), variables)?;
     for e in &answer.errors {
         let warning = format!("GitHub: {}", e.message);
         if !out.warnings.contains(&warning) {
             out.warnings.push(warning);
         }
     }
-    answer.data.ok_or_else(|| {
-        let messages: Vec<&str> = answer.errors.iter().map(|e| e.message.as_str()).collect();
-        anyhow!("GraphQL query failed: {}", messages.join("; ")).into()
-    })
+    answer.data.ok_or_else(|| failed(&answer.errors))
 }
 
 fn add(out: &mut Overview, repo: Repo) {

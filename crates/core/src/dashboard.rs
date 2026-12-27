@@ -139,6 +139,7 @@ impl PullKind {
             Self::Release
         } else if from("renovate/")
             || from("dependabot/")
+            || from("pult/")
             || pull.branch == "automation/flake-update"
         {
             Self::Update
@@ -482,6 +483,7 @@ mod tests {
         };
         assert_eq!(quiet_with(pull("renovate/x")), Group::Quiet);
         assert_eq!(quiet_with(pull("automation/flake-update")), Group::Quiet);
+        assert_eq!(quiet_with(pull("pult/group/actions/major")), Group::Quiet);
         assert_eq!(quiet_with(pull("fix")), Group::NeedsYou);
         let fork = PullOverview {
             fork: true,

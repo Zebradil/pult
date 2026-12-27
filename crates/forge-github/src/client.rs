@@ -12,7 +12,7 @@ use ureq::http::Response;
 use ureq::typestate::{WithBody, WithoutBody};
 use ureq::{Agent, Body, RequestBuilder};
 
-use crate::app::{AccessToken, App, Coverage, Installation, Installations};
+use crate::app::{AccessToken, App, AppFacts, Coverage, Installation, Installations};
 
 pub(crate) const JSON: &str = "application/vnd.github+json";
 
@@ -126,6 +126,77 @@ impl Client {
     pub(crate) fn delete(&self, path: &str) -> Result<()> {
         let req = self.agent.delete(self.url(path)).force_send_body();
         self.send_empty("DELETE", path, req)
+    }
+
+    /// POST `body` as JSON and read the answer.
+    pub(crate) fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<T> {
+        let what = format!("POST {path}");
+        let token = self.token(owner_of(path))?;
+        let req = headers(self.agent.post(self.url(path)), &token, JSON);
+        decode(
+            &what,
+            &mut required(&what, check(&what, req.send_json(body))?)?,
+        )
+    }
+
+    /// PATCH with `body` as JSON.
+    pub(crate) fn patch_json(&self, path: &str, body: &serde_json::Value) -> Result<()> {
+        let what = format!("PATCH {path}");
+        let token = self.token(owner_of(path))?;
+        let req = headers(self.agent.patch(self.url(path)), &token, JSON);
+        required(&what, check(&what, req.send_json(body))?).map(drop)
+    }
+
+    /// The login of the App's bot, which GitHub names as the author of its commits.
+    pub(crate) fn bot_login(&self) -> Result<String> {
+        let Auth::App(app, state) = &self.auth else {
+            return Err(
+                anyhow!("opening pull requests needs a connection with a GitHub App").into(),
+            );
+        };
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(login) = &state.bot_login {
+            return Ok(login.clone());
+        }
+        let what = "GET /app";
+        let jwt = app.jwt(Timestamp::now())?;
+        let res = headers(self.agent.get(self.url("/app")), &jwt, JSON).call();
+        let AppFacts { slug } = decode(what, &mut required(what, check(what, res)?)?)?;
+        let login = format!("{slug}[bot]");
+        state.bot_login = Some(login.clone());
+        Ok(login)
+    }
+
+    /// `owner`'s repositories the App is installed on; `None` when the identity is a user.
+    pub(crate) fn installed<T: DeserializeOwned>(&self, owner: &str) -> Result<Option<Vec<T>>> {
+        #[derive(serde::Deserialize)]
+        struct Page<T> {
+            repositories: Vec<T>,
+        }
+        if matches!(self.auth, Auth::Token(_)) {
+            return Ok(None);
+        }
+        if matches!(self.coverage(owner)?, Coverage::Public) {
+            return Err(anyhow!("the App is not installed on {owner}").into());
+        }
+        let token = self.token(Some(owner))?;
+        let mut all = Vec::new();
+        for page in 1.. {
+            let path = format!("/installation/repositories?per_page=100&page={page}");
+            let what = format!("GET {path}");
+            let res = headers(self.agent.get(self.url(&path)), &token, JSON).call();
+            let Page { repositories } = decode(&what, &mut required(&what, check(&what, res)?)?)?;
+            let last = repositories.len() < 100;
+            all.extend(repositories);
+            if last {
+                break;
+            }
+        }
+        Ok(Some(all))
     }
 
     fn send_empty(&self, method: &str, path: &str, req: RequestBuilder<WithBody>) -> Result<()> {

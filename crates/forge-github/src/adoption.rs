@@ -4,7 +4,7 @@
 use anyhow::{Context as _, anyhow};
 use jiff::Timestamp;
 use pult_core::domain::RepoName;
-use pult_core::forge::{OpenPull, RepoFile, Repository, Result};
+use pult_core::forge::{OpenPull, RepoFile, Repository, Result, Snapshot};
 use serde::Deserialize;
 
 use crate::client::{Client, JSON, check, decode, required};
@@ -36,6 +36,11 @@ struct Release {
     prerelease: bool,
     /// `null` for a draft.
     published_at: Option<Timestamp>,
+}
+
+#[derive(Deserialize)]
+struct Commit {
+    sha: String,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +99,7 @@ fn segment(s: &str) -> String {
 }
 
 /// `a/b/c` with each segment encoded and the slashes kept.
-fn path(s: &str) -> String {
+pub(crate) fn path(s: &str) -> String {
     s.split('/').map(segment).collect::<Vec<_>>().join("/")
 }
 
@@ -106,11 +111,14 @@ fn repository(r: Repo) -> Repository {
     }
 }
 
-/// The owner's repositories: those the identity is affiliated with (private ones included) and
+/// For an App, the owner's repositories it is installed on. For a user, those the identity is affiliated with (private ones included) and
 /// the public ones. `/users/{owner}/repos` answers for organisations too.
 // shortcut: `/user/repos` is listed again for each `owner/*` scope entry; cache it if scopes grow
 // past a few owners.
 pub(crate) fn repositories(client: &Client, owner: &str) -> Result<Vec<Repository>> {
+    if let Some(installed) = client.installed::<Repo>(owner)? {
+        return Ok(installed.into_iter().map(repository).collect());
+    }
     let mut repos: Vec<Repo> = client.get_all("/user/repos?per_page=100")?;
     repos.retain(|r| {
         r.full_name
@@ -160,42 +168,51 @@ pub(crate) fn latest_release(client: &Client, repo: &RepoName) -> Result<Option<
     Ok(release.map(|r| r.tag_name))
 }
 
-/// Modes of a regular file in a Git tree; symlinks, submodules and directories have others.
-const REGULAR: [&str; 2] = ["100644", "100755"];
+/// Modes of a file in a Git tree; symlinks, submodules and directories have others.
+pub(crate) const REGULAR: &str = "100644";
+pub(crate) const EXECUTABLE: &str = "100755";
 
 pub(crate) fn files(
     client: &Client,
     repo: &RepoName,
     wanted: &dyn Fn(&str) -> bool,
-) -> Result<Vec<RepoFile>> {
+) -> Result<Snapshot> {
     let base = format!("/repos/{}", path(&repo.0));
-    let list = format!("{base}/git/trees/HEAD?recursive=1");
-    let what = format!("GET {list}");
-    let res = client.get(&list, JSON)?.call();
+    let newest = format!("{base}/commits?per_page=1");
+    let what = format!("GET {newest}");
+    let res = client.get(&newest, JSON)?.call();
     // GitHub's answer for a repository without a commit.
     if res.as_ref().is_ok_and(|r| r.status().as_u16() == 409) {
-        return Ok(Vec::new());
+        return Ok(Snapshot::default());
     }
-    let tree: Tree = decode(&what, &mut required(&what, check(&what, res)?)?)?;
+    let commits: Vec<Commit> = decode(&what, &mut required(&what, check(&what, res)?)?)?;
+    let commit = commits
+        .into_iter()
+        .next()
+        .with_context(|| format!("{what}: no commit"))?
+        .sha;
+    let list = format!("{base}/git/trees/{commit}?recursive=1");
+    let tree: Tree = required(&list, client.get_json(&list)?)?;
     if tree.truncated {
         return Err(anyhow!("{}: too many files, GitHub cut the list", repo.0).into());
     }
     let mut files = Vec::new();
     for node in tree.tree {
-        if !REGULAR.contains(&node.mode.as_str()) || !wanted(&node.path) {
+        if ![REGULAR, EXECUTABLE].contains(&node.mode.as_str()) || !wanted(&node.path) {
             continue;
         }
-        let file = format!("{base}/contents/{}", path(&node.path));
+        let file = format!("{base}/contents/{}?ref={commit}", path(&node.path));
         let what = format!("GET {file}");
         let res = client.get(&file, "application/vnd.github.raw+json")?.call();
         let mut res = required(&what, check(&what, res)?)?;
         files.push(RepoFile {
+            executable: node.mode == EXECUTABLE,
             path: node.path,
             text: res.body_mut().read_to_string().with_context(|| what)?,
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(files)
+    Ok(Snapshot { commit, files })
 }
 
 /// Items per page, GitHub's maximum, and the most releases [`releases`] returns.

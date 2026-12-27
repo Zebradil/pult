@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use httpmock::prelude::*;
 use pult_core::domain::RepoName;
-use pult_core::forge::{Forge, ForgeError};
+use pult_core::forge::{BranchHead, BranchWrite, Forge, ForgeError, RepoFile};
 use pult_forge_github::GitHub;
 
 const INSTALLED: &str = r#"[
@@ -223,4 +223,275 @@ fn what_an_app_cannot_do_is_a_clear_error() {
     });
     let e = github(&server).latest_release(&repo).unwrap_err();
     assert!(matches!(e, ForgeError::Unauthorized(_)), "{e}");
+}
+
+#[test]
+fn lists_the_repositories_the_app_is_installed_on() {
+    let server = MockServer::start();
+    installations(&server, INSTALLED);
+    token(&server, 2);
+    server.mock(|when, then| {
+        when.path("/installation/repositories")
+            .query_param("page", "1")
+            .header("authorization", "Bearer t2");
+        then.status(200).body(
+            r#"{"total_count": 1, "repositories": [{"full_name": "octo-org/a", "fork": true}]}"#,
+        );
+    });
+    let github = github(&server);
+    let found = github.repositories("octo-org").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name.0, "octo-org/a");
+    assert!(found[0].fork);
+    let e = github.repositories("stranger").unwrap_err().to_string();
+    assert!(e.contains("not installed on stranger"), "{e}");
+}
+
+const COMMIT: &str = "1111111111111111111111111111111111111111";
+
+/// `alice/a` with an App whose slug is `pult-bot`.
+fn bot(server: &MockServer) -> GitHub {
+    installations(server, INSTALLED);
+    token(server, 1);
+    server.mock(|when, then| {
+        when.path("/app");
+        then.status(200).body(r#"{"slug": "pult-bot"}"#);
+    });
+    github(server)
+}
+
+fn answer(server: &MockServer, path: &str, body: String) {
+    server.mock(|when, then| {
+        when.method(GET).path(path);
+        then.status(200).body(body);
+    });
+}
+
+#[test]
+fn tells_its_own_commit_from_any_other() {
+    let server = MockServer::start();
+    let github = bot(&server);
+    let repo = RepoName("alice/a".into());
+    let cases = [
+        ("own", "pult-bot[bot]", r#"{"login": "web-flow"}"#, 1),
+        ("amended", "pult-bot[bot]", r#"{"login": "alice"}"#, 1),
+        ("unknown", "pult-bot[bot]", "null", 1),
+        ("web-edit", "alice", r#"{"login": "web-flow"}"#, 1),
+        ("merged", "pult-bot[bot]", r#"{"login": "web-flow"}"#, 2),
+    ];
+    for (branch, author, committer, parents) in cases {
+        let sha = format!("sha-{branch}");
+        answer(
+            &server,
+            &format!("/repos/alice/a/git/ref/heads/pult/{branch}"),
+            format!(r#"{{"object": {{"sha": "{sha}"}}}}"#),
+        );
+        let parents = vec![format!(r#"{{"sha": "{COMMIT}"}}"#); parents].join(",");
+        answer(
+            &server,
+            &format!("/repos/alice/a/commits/{sha}"),
+            format!(
+                r#"{{"author": {{"login": "{author}"}}, "committer": {committer},
+                    "parents": [{parents}]}}"#
+            ),
+        );
+        let head = github.branch(&repo, &format!("pult/{branch}")).unwrap();
+        let own = branch == "own";
+        assert_eq!(head, Some(BranchHead { commit: sha, own }), "{branch}");
+    }
+    assert_eq!(github.branch(&repo, "pult/none").unwrap(), None);
+
+    let user = GitHub::new(&server.base_url(), "t");
+    let e = user.branch(&repo, "pult/own").unwrap_err();
+    assert!(e.to_string().contains("GitHub App"), "{e}");
+}
+
+const ZERO: &str = "0000000000000000000000000000000000000000";
+
+/// The GraphQL calls that move `pult/x` of `alice/a` from `before` to `after`.
+fn moves<'a>(server: &'a MockServer, before: &str, after: &str, reply: &str) -> httpmock::Mock<'a> {
+    server.mock(|when, then| {
+        when.method(POST)
+            .path("/graphql")
+            .body_includes("{ id }")
+            .json_body_includes(r#"{"variables": {"owner": "alice", "name": "a"}}"#);
+        then.status(200)
+            .body(r#"{"data": {"repository": {"id": "R1"}}}"#);
+    });
+    let refs = serde_json::json!({"variables": {"id": "R1", "refs": [{
+        "name": "refs/heads/pult/x", "beforeOid": before, "afterOid": after, "force": true
+    }]}});
+    server.mock(|when, then| {
+        when.method(POST)
+            .path("/graphql")
+            .header("authorization", "Bearer t1")
+            .body_includes("updateRefs")
+            .json_body_includes(refs.to_string());
+        then.status(200).body(reply);
+    })
+}
+
+const MOVED: &str = r#"{"data": {"updateRefs": {"clientMutationId": null}}}"#;
+
+#[test]
+fn writes_a_branch_as_one_commit() {
+    for expected in [None, Some("old")] {
+        let server = MockServer::start();
+        let github = bot(&server);
+        answer(
+            &server,
+            &format!("/repos/alice/a/git/commits/{COMMIT}"),
+            r#"{"tree": {"sha": "tree0"}}"#.into(),
+        );
+        let post = |path: &str, body: serde_json::Value, sha: &str| {
+            server.mock(|when, then| {
+                when.method(POST)
+                    .path(format!("/repos/alice/a/git/{path}"))
+                    .header("authorization", "Bearer t1")
+                    .json_body(body);
+                then.status(201).body(format!(r#"{{"sha": "{sha}"}}"#));
+            })
+        };
+        let tree = serde_json::json!({"base_tree": "tree0", "tree": [
+            {"path": "action.yml", "mode": "100644", "type": "blob", "content": "x\n"},
+            {"path": "run/action.yml", "mode": "100755", "type": "blob", "content": "x\n"},
+        ]});
+        // No author: GitHub then signs it as the App's bot.
+        let commit = serde_json::json!({"message": "m", "tree": "tree1", "parents": [COMMIT]});
+        let calls = [
+            post("trees", tree, "tree1"),
+            post("commits", commit, "new"),
+            moves(&server, expected.unwrap_or(ZERO), "new", MOVED),
+        ];
+        let files =
+            [("action.yml", false), ("run/action.yml", true)].map(|(path, executable)| RepoFile {
+                path: path.into(),
+                text: "x\n".into(),
+                executable,
+            });
+        let write = BranchWrite {
+            branch: "pult/x",
+            expected,
+            base: COMMIT,
+            message: "m",
+            files: &files,
+        };
+        let repo = RepoName("alice/a".into());
+        github.write_branch(&repo, &write).unwrap();
+        for call in calls {
+            call.assert();
+        }
+    }
+}
+
+#[test]
+fn a_branch_is_deleted_only_at_the_expected_commit() {
+    let repo = RepoName("alice/a".into());
+    let server = MockServer::start();
+    let moved = moves(&server, "old", ZERO, MOVED);
+    bot(&server).delete_branch(&repo, "pult/x", "old").unwrap();
+    moved.assert();
+
+    let server = MockServer::start();
+    let refused = r#"{"data": {"updateRefs": null}, "errors": [{"message": "ref has moved"}]}"#;
+    moves(&server, "old", ZERO, refused);
+    let e = bot(&server).delete_branch(&repo, "pult/x", "old");
+    let e = format!("{:#}", anyhow::Error::from(e.unwrap_err()));
+    assert!(
+        e.contains("may have moved") && e.contains("ref has moved"),
+        "{e}"
+    );
+}
+
+#[test]
+fn opens_a_pull_request() {
+    let server = MockServer::start();
+    let github = bot(&server);
+    let repo = RepoName("alice/a".into());
+    answer(
+        &server,
+        "/repos/alice/a",
+        r#"{"default_branch": "trunk"}"#.into(),
+    );
+    server.mock(|when, then| {
+        when.method(POST)
+            .path("/repos/alice/a/pulls")
+            .json_body(serde_json::json!(
+                {"title": "t", "body": "b", "head": "pult/x", "base": "trunk"}
+            ));
+        then.status(201)
+            .body(r#"{"html_url": "https://example.test/5"}"#);
+    });
+    let url = github.create_pull(&repo, "pult/x", "t", "b").unwrap();
+    assert_eq!(url, "https://example.test/5");
+}
+
+#[test]
+fn finds_declined_pull_requests_on_every_page() {
+    let server = MockServer::start();
+    let page = |after: serde_json::Value, next: &str, nodes: &str| {
+        let variables = serde_json::json!({"variables": {"after": after}});
+        server.mock(|when, then| {
+            when.path("/graphql")
+                .body_includes("states: [CLOSED]")
+                .json_body_includes(variables.to_string());
+            then.status(200).body(format!(
+                r#"{{"data": {{"repository": {{"pullRequests": {{
+                    "pageInfo": {{"hasNextPage": {}, "endCursor": "{next}"}},
+                    "nodes": [{nodes}]}}}}}}}}"#,
+                !next.is_empty()
+            ));
+        });
+    };
+    let alice = r#"{"__typename": "User", "login": "alice"}"#;
+    let node = |branch: &str, fork: bool, actor: &str, body: &str| {
+        format!(
+            r#"{{"headRefName": "{branch}", "isCrossRepository": {fork}, "body": "{body}",
+                "timelineItems": {{"nodes": [{{"actor": {actor}}}]}}}}"#
+        )
+    };
+    let first = [
+        node("pult/a", false, alice, "one"),
+        node("pult/a", true, alice, "fork"),
+        node(
+            "pult/a",
+            false,
+            r#"{"__typename": "Bot", "login": "pult-bot"}"#,
+            "closed by pult",
+        ),
+    ];
+    page(serde_json::Value::Null, "c1", &first.join(","));
+    let second = [
+        node("feature", false, alice, "other"),
+        node("pult/b", false, "null", "account gone"),
+        node(
+            "pult/b",
+            false,
+            r#"{"__typename": "User", "login": "pult-bot"}"#,
+            "namesake",
+        ),
+    ];
+    page("c1".into(), "", &second.join(","));
+    let found = bot(&server).declined_pulls(&RepoName("alice/a".into()), "pult/");
+    assert_eq!(found.unwrap(), ["one", "account gone", "namesake"]);
+}
+
+#[test]
+fn waits_for_the_conflict_state_but_not_forever() {
+    let server = MockServer::start();
+    let github = bot(&server);
+    let repo = RepoName("alice/a".into());
+    let states = [
+        (1, "false", Some(true)),
+        (2, "true", Some(false)),
+        (3, "null", None),
+    ];
+    for (number, mergeable, conflict) in states {
+        answer(
+            &server,
+            &format!("/repos/alice/a/pulls/{number}"),
+            format!(r#"{{"mergeable": {mergeable}}}"#),
+        );
+        assert_eq!(github.has_conflict(&repo, number).unwrap(), conflict);
+    }
 }

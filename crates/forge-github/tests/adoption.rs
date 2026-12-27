@@ -2,7 +2,7 @@
 
 use httpmock::prelude::*;
 use pult_core::domain::RepoName;
-use pult_core::forge::{Forge, OpenPull, Release, RepoFile, Repository};
+use pult_core::forge::{Forge, OpenPull, Release, RepoFile, Repository, Snapshot};
 use pult_forge_github::GitHub;
 
 const SHA: &str = "2222222222222222222222222222222222222222";
@@ -275,9 +275,16 @@ fn tag_commit_stops_after_five_tag_objects() {
 #[test]
 fn files_reads_the_wanted_regular_files() {
     let server = MockServer::start();
+    let head = |repo: &str| {
+        server.mock(|when, then| {
+            when.path(format!("/repos/{repo}/commits"));
+            then.status(200).body(format!(r#"[{{"sha": "{SHA}"}}]"#));
+        });
+    };
+    head("example/app");
     server.mock(|when, then| {
         when.method(GET)
-            .path("/repos/example/app/git/trees/HEAD")
+            .path(format!("/repos/example/app/git/trees/{SHA}"))
             .query_param("recursive", "1");
         then.status(200).body(
             r#"{"truncated": false, "tree": [
@@ -291,6 +298,7 @@ fn files_reads_the_wanted_regular_files() {
     server.mock(|when, then| {
         when.method(GET)
             .path("/repos/example/app/contents/.github/a%20b.yml")
+            .query_param("ref", SHA)
             .header("Accept", "application/vnd.github.raw+json");
         then.status(200).body("on: push\n");
     });
@@ -301,13 +309,15 @@ fn files_reads_the_wanted_regular_files() {
     let files = github(&server)
         .files(&repo("example/app"), &|p| p.ends_with(".yml"))
         .unwrap();
-    let file = |path: &str| RepoFile {
+    let file = |path: &str, executable| RepoFile {
         path: path.into(),
         text: "on: push\n".into(),
+        executable,
     };
+    assert_eq!(files.commit, SHA);
     assert_eq!(
-        files,
-        [file(".github/Z.yml"), file(".github/a b.yml")],
+        files.files,
+        [file(".github/Z.yml", true), file(".github/a b.yml", false)],
         "sorted, no symlink, no unwanted file"
     );
 }
@@ -316,16 +326,23 @@ fn files_reads_the_wanted_regular_files() {
 fn files_of_an_empty_repository_and_of_a_cut_list() {
     let server = MockServer::start();
     server.mock(|when, then| {
-        when.path("/repos/example/empty/git/trees/HEAD");
+        when.path("/repos/example/empty/commits");
         then.status(409)
             .body(r#"{"message": "Git Repository is empty."}"#);
     });
     server.mock(|when, then| {
-        when.path("/repos/example/huge/git/trees/HEAD");
+        when.path("/repos/example/huge/commits");
+        then.status(200).body(format!(r#"[{{"sha": "{SHA}"}}]"#));
+    });
+    server.mock(|when, then| {
+        when.path(format!("/repos/example/huge/git/trees/{SHA}"));
         then.status(200).body(r#"{"truncated": true, "tree": []}"#);
     });
     let gh = github(&server);
-    assert_eq!(gh.files(&repo("example/empty"), &|_| true).unwrap(), []);
+    assert_eq!(
+        gh.files(&repo("example/empty"), &|_| true).unwrap(),
+        Snapshot::default()
+    );
     assert!(gh.files(&repo("example/huge"), &|_| true).is_err());
     assert!(gh.files(&repo("example/gone"), &|_| true).is_err());
 }

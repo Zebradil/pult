@@ -46,6 +46,13 @@ impl Installation {
     }
 }
 
+/// `GET /app`.
+#[derive(Deserialize)]
+pub(crate) struct AppFacts {
+    /// Its name in URLs; its bot is `<slug>[bot]`.
+    pub(crate) slug: String,
+}
+
 #[derive(Deserialize)]
 pub(crate) struct AccessToken {
     pub(crate) token: String,
@@ -69,6 +76,7 @@ pub(crate) enum Coverage {
 pub(crate) struct Installations {
     pub(crate) known: Option<Vec<Installation>>,
     pub(crate) tokens: HashMap<u64, String>,
+    pub(crate) bot_login: Option<String>,
 }
 
 impl App {

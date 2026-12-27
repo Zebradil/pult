@@ -92,6 +92,41 @@ pub struct RepoFile {
     pub path: String,
     /// Content.
     pub text: String,
+    /// It has the executable bit.
+    pub executable: bool,
+}
+
+/// Files of a repository at one commit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The default branch's head; empty for an empty repository.
+    pub commit: String,
+    /// Sorted by path.
+    pub files: Vec<RepoFile>,
+}
+
+/// The head of a branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchHead {
+    /// Its commit.
+    pub commit: String,
+    /// [`Forge::write_branch`] of this identity made it.
+    pub own: bool,
+}
+
+/// What [`Forge::write_branch`] writes: one commit on top of `base`.
+#[derive(Debug, Clone, Copy)]
+pub struct BranchWrite<'a> {
+    /// The branch.
+    pub branch: &'a str,
+    /// Its head now; `None` when it does not exist.
+    pub expected: Option<&'a str>,
+    /// Parent of the new commit.
+    pub base: &'a str,
+    /// Commit message.
+    pub message: &'a str,
+    /// Files the commit changes.
+    pub files: &'a [RepoFile],
 }
 
 /// A published, non-prerelease release.
@@ -245,9 +280,8 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// The files on the default branch whose path `wanted` accepts, sorted by path; empty for an
-    /// empty repository.
-    fn files(&self, _repo: &RepoName, _wanted: &dyn Fn(&str) -> bool) -> Result<Vec<RepoFile>> {
+    /// The files on the default branch whose path `wanted` accepts.
+    fn files(&self, _repo: &RepoName, _wanted: &dyn Fn(&str) -> bool) -> Result<Snapshot> {
         Err(not_supported())
     }
 
@@ -263,6 +297,51 @@ pub trait Forge: Send + Sync {
 
     /// Open pull requests of `repo`.
     fn open_pulls(&self, _repo: &RepoName) -> Result<Vec<OpenPull>> {
+        Err(not_supported())
+    }
+
+    /// Descriptions of the pull requests that someone other than this identity closed without a
+    /// merge and whose head branch starts with `prefix`, forks' left out.
+    fn declined_pulls(&self, _repo: &RepoName, _prefix: &str) -> Result<Vec<String>> {
+        Err(not_supported())
+    }
+
+    /// The head of `branch`; `None` when there is no such branch.
+    fn branch(&self, _repo: &RepoName, _branch: &str) -> Result<Option<BranchHead>> {
+        Err(not_supported())
+    }
+
+    /// Whether the pull request has a conflict with its base; `None` while the forge is still
+    /// working that out.
+    fn has_conflict(&self, _repo: &RepoName, _number: u64) -> Result<Option<bool>> {
+        Err(not_supported())
+    }
+
+    /// Create or replace a branch. Fails, with the branch untouched, when its head is not the
+    /// expected one at that moment.
+    fn write_branch(&self, _repo: &RepoName, _write: &BranchWrite<'_>) -> Result<()> {
+        Err(not_supported())
+    }
+
+    /// Delete `branch`, which closes its pull request. Fails, with the branch untouched, when its head is not `expected` at that
+    /// moment.
+    fn delete_branch(&self, _repo: &RepoName, _branch: &str, _expected: &str) -> Result<()> {
+        Err(not_supported())
+    }
+
+    /// Open a pull request from `branch` to the default branch; its web page.
+    fn create_pull(
+        &self,
+        _repo: &RepoName,
+        _branch: &str,
+        _title: &str,
+        _body: &str,
+    ) -> Result<String> {
+        Err(not_supported())
+    }
+
+    /// Replace title and description.
+    fn edit_pull(&self, _repo: &RepoName, _number: u64, _title: &str, _body: &str) -> Result<()> {
         Err(not_supported())
     }
 

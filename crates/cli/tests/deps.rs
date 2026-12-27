@@ -23,7 +23,11 @@ fn prints_the_plan() {
         r#"{"full_name": "example/app"}"#.into(),
     );
     json(
-        "/repos/example/app/git/trees/HEAD",
+        "/repos/example/app/commits",
+        format!(r#"[{{"sha": "{NEW}"}}]"#),
+    );
+    json(
+        &format!("/repos/example/app/git/trees/{NEW}"),
         r#"{"truncated": false,
             "tree": [{"path": ".github/workflows/ci.yml", "mode": "100644"}]}"#
             .into(),

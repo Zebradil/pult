@@ -43,7 +43,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/generate.rs` | M4 | `pult owners generate` I/O: forge lookups, then `owners.rs` to write the file (spec §7.3). |
 | `src/adoption.rs` | M8 | `adoption.toml`, workflow scan, report building (spec §2.6, §12). |
 | `src/dashboard.rs`, `src/store/repositories.rs` | M9 | `dashboard.toml`, refresh, grouping and the stored snapshot (spec §13). |
-| `src/deps.rs` | M10 | `deps.toml`, `uses:` references and the plan of updates (spec §2.7, §14). |
+| `src/deps.rs`, `src/deps/apply.rs` | M10, M11 | `deps.toml`, `uses:` references, the plan of updates and carrying it out (spec §2.7, §14). |
 
 ### 2.2 `pult-forge-github`
 
@@ -57,6 +57,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/repos.rs` | M2 | CODEOWNERS read, permission, user, teams. |
 | `tests/*.rs`, `tests/fixtures/*.json` | M2 | Adapter tests against a mocked server ([ADR 0004](adr/0004-http-mocking-with-httpmock.md)). |
 | `src/adoption.rs` | M8, extended by M10 | Files, releases, tag commits, open PRs (spec §12, §14). |
+| `src/bot.rs` | M11 | Branches, commits and pull requests of the dependency bot (spec §14.6). |
 | `src/overview.rs` | M9 | The GraphQL query behind the dashboard (spec §13.1). |
 | `src/app.rs` | M9 | GitHub App identity: the signed JWT and the installations (spec §2.2). |
 
