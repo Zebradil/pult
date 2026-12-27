@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/Zebradil/pult/compare/v0.1.4...v0.1.5) (2026-12-27)
+
+
+### Features
+
+* **deps:** ignore packages that something else updates ([#35](https://github.com/Zebradil/pult/issues/35)) ([af4f6ba](https://github.com/Zebradil/pult/commit/af4f6ba7ad812f242b2c5b0918cf0a2a8f4056d1))
+
 ## [0.1.4](https://github.com/Zebradil/pult/compare/v0.1.3...v0.1.4) (2026-12-27)
 
 
