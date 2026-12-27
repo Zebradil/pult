@@ -284,6 +284,7 @@ fn files_reads_the_wanted_regular_files() {
                 {"path": ".github", "mode": "040000"},
                 {"path": ".github/a b.yml", "mode": "100644"},
                 {"path": ".github/link.yml", "mode": "120000"},
+                {"path": ".github/Z.yml", "mode": "100755"},
                 {"path": "README.md", "mode": "100644"}]}"#,
         );
     });
@@ -293,14 +294,22 @@ fn files_reads_the_wanted_regular_files() {
             .header("Accept", "application/vnd.github.raw+json");
         then.status(200).body("on: push\n");
     });
+    server.mock(|when, then| {
+        when.path("/repos/example/app/contents/.github/Z.yml");
+        then.status(200).body("on: push\n");
+    });
     let files = github(&server)
         .files(&repo("example/app"), &|p| p.ends_with(".yml"))
         .unwrap();
-    let expected = RepoFile {
-        path: ".github/a b.yml".into(),
+    let file = |path: &str| RepoFile {
+        path: path.into(),
         text: "on: push\n".into(),
     };
-    assert_eq!(files, [expected], "no symlink, no unwanted file");
+    assert_eq!(
+        files,
+        [file(".github/Z.yml"), file(".github/a b.yml")],
+        "sorted, no symlink, no unwanted file"
+    );
 }
 
 #[test]
@@ -342,4 +351,40 @@ fn releases_leaves_out_drafts_and_prereleases() {
         Some(vec![expected])
     );
     assert_eq!(gh.releases(&repo("example/gone")).unwrap(), None);
+}
+
+#[test]
+fn releases_reads_on_until_it_has_100_stable_ones() {
+    let server = MockServer::start();
+    let page = |repo: &str, page: u32, count: u32, prerelease: bool| {
+        let releases: Vec<String> = (0..count)
+            .map(|i| {
+                format!(
+                    r#"{{"tag_name": "v{page}.{i}.0", "prerelease": {prerelease},
+                        "published_at": "2026-12-01T00:00:00Z"}}"#
+                )
+            })
+            .collect();
+        server.mock(|when, then| {
+            when.path(format!("/repos/{repo}/releases"))
+                .query_param("page", page.to_string());
+            then.status(200).body(format!("[{}]", releases.join(",")));
+        })
+    };
+    page("example/lib", 1, 100, true);
+    page("example/lib", 2, 1, false);
+    page("example/busy", 1, 100, false);
+    let unread = page("example/busy", 2, 100, false);
+    let gh = github(&server);
+    let tags = |name| -> Vec<String> {
+        let releases = gh.releases(&repo(name)).unwrap().unwrap();
+        releases.into_iter().map(|r| r.tag).collect()
+    };
+    assert_eq!(
+        tags("example/lib"),
+        ["v2.0.0"],
+        "page 1 has only prereleases"
+    );
+    assert_eq!(tags("example/busy").len(), 100);
+    unread.assert_calls(0);
 }

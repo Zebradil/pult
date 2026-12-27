@@ -194,22 +194,40 @@ pub(crate) fn files(
             text: res.body_mut().read_to_string().with_context(|| what)?,
         });
     }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }
+
+/// Items per page, GitHub's maximum, and the most releases [`releases`] returns.
+const PAGE: usize = 100;
 
 pub(crate) fn releases(
     client: &Client,
     repo: &RepoName,
 ) -> Result<Option<Vec<pult_core::forge::Release>>> {
-    let url = format!("/repos/{}/releases?per_page=100", path(&repo.0));
-    let releases: Option<Vec<Release>> = client.get_json(&url)?;
     let published = |r: Release| {
         Some(pult_core::forge::Release {
             tag: r.tag_name,
             published_at: r.published_at.filter(|_| !r.draft && !r.prerelease)?,
         })
     };
-    Ok(releases.map(|r| r.into_iter().filter_map(published).collect()))
+    let mut found = Vec::new();
+    for page in 1.. {
+        let url = format!(
+            "/repos/{}/releases?per_page={PAGE}&page={page}",
+            path(&repo.0)
+        );
+        let Some(releases) = client.get_json::<Vec<Release>>(&url)? else {
+            return Ok(None);
+        };
+        let last = releases.len() < PAGE;
+        found.extend(releases.into_iter().filter_map(published));
+        if last || found.len() >= PAGE {
+            break;
+        }
+    }
+    found.truncate(PAGE);
+    Ok(Some(found))
 }
 
 /// Tag objects followed before giving up: a tag of a tag is rare, a longer chain is a loop or junk.

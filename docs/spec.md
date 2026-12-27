@@ -838,7 +838,7 @@ A text filter hides rows that do not contain the typed text. `GET /healthz` answ
 ## 14 Dependency updates
 
 `pult deps [REPO…]` prints the pull requests that would update the GitHub Actions of each repository in the connections'
-`scope`. It writes nothing. An `owner/*` scope entry covers the owner's repositories without archived ones and forks.
+`scope`. It writes nothing. Archived repositories are left out; an `owner/*` scope entry also leaves out forks.
 
 | Flag | Meaning |
 | --- | --- |
@@ -869,8 +869,9 @@ number (`major`). The first is `minor` or `patch`, by the number that changes, o
 its commit is added.
 
 A note says why something is not updated: a branch instead of a version, a commit without a version, no readable
-releases, a moving tag that points at no release, a release that is too young. A note also appears when a pinned commit
-is not the one its tag names.
+releases, a commit behind a moving tag that is no release, a newest release that is too young, also when an older one is
+offered. A note also appears when a commit pinned with a full version is not the one that version's tag names. A moving
+tag goes ahead of its pin by design, so there the difference is an update and no note.
 
 ### 14.4 Pull requests
 
@@ -882,5 +883,5 @@ Updates of one group share a pull request, major ones apart from the rest:
 ### 14.5 Output
 
 Per repository its pull requests with their updates, then the notes. Repositories without references are left out. A
-repository that cannot be read, or whose `.pult/deps.toml` is wrong, shows the error, the others go on, and the exit code
-is 1. Rejected credentials and an exhausted rate limit end the run.
+repository or scope entry that cannot be read, or a wrong `.pult/deps.toml`, shows the error, the others go on, and the
+exit code is 1. Rejected credentials and an exhausted rate limit end the run.

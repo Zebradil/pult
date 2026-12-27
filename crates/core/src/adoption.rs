@@ -232,7 +232,7 @@ pub fn report(
             .latest_release(&lib.repo)
             .with_context(|| format!("reading the latest release of {}", lib.repo.0))?;
         if !scopes.contains_key(&conn) {
-            let scope = in_scope(forge, &config.connections[&conn].scope, true)
+            let scope = in_scope(forge, &config.connections[&conn].scope)
                 .with_context(|| format!("listing the repositories of connection {}", conn.0))?;
             scopes.insert(conn.clone(), scope);
         }
@@ -375,22 +375,12 @@ pub(crate) fn connection(config: &Config, lib: &Library) -> Result<ConnectionId>
     }
 }
 
-/// Repositories matching `scope`, archived ones dropped; without `forks`, an `owner/*` entry leaves
-/// out the owner's forks too.
-pub(crate) fn in_scope(
-    forge: &dyn Forge,
-    scope: &[String],
-    forks: bool,
-) -> forge::Result<Vec<RepoName>> {
+/// Repositories matching `scope`, archived ones dropped.
+fn in_scope(forge: &dyn Forge, scope: &[String]) -> forge::Result<Vec<RepoName>> {
     let mut found = Vec::new();
     for pattern in scope {
         match pattern.strip_suffix("/*") {
-            Some(owner) => found.extend(
-                forge
-                    .repositories(owner)?
-                    .into_iter()
-                    .filter(|r| forks || !r.fork),
-            ),
+            Some(owner) => found.extend(forge.repositories(owner)?),
             None => found.extend(forge.repository(&RepoName(pattern.clone()))?),
         }
     }

@@ -21,6 +21,9 @@ use crate::owners;
 /// A repository's own settings, read from its default branch (§2.7).
 const REPO_SETTINGS: &str = ".pult/deps.toml";
 
+/// What a missing repository or package looks like: GitHub does not tell the two cases apart.
+const UNREADABLE: &str = "not found, or not readable";
+
 /// Repositories and packages read at the same time.
 const WORKERS: usize = 8;
 
@@ -62,7 +65,8 @@ impl Settings {
                     p == "*" || owners::valid_pattern(p),
                     "groups.{name}.packages: {p:?} is not `*`, `owner/*` or `owner/repo`"
                 );
-                if let Some(other) = seen.insert(p.to_ascii_lowercase(), name) {
+                let other = seen.insert(p.to_ascii_lowercase(), name);
+                if let Some(other) = other.filter(|other| other != name) {
                     bail!("groups.{name}.packages: {p:?} is already in group {other:?}");
                 }
             }
@@ -270,7 +274,7 @@ pub struct Note {
 pub struct RepoPlan {
     /// Connection the repository is read through.
     pub connection: ConnectionId,
-    /// `owner/name`.
+    /// `owner/name`, or the `owner/*` whose repositories could not be listed.
     pub repo: RepoName,
     /// Pull requests, sorted by branch.
     pub pulls: Vec<PlannedPull>,
@@ -359,14 +363,13 @@ fn updates_of(
     };
 
     let old_enough = |r: &&Stable| r.published_at <= published_until;
-    let inside = releases
-        .iter()
-        .filter(old_enough)
-        .find(|r| r.version[0] == current[0] && r.version > current);
-    let beyond = releases
-        .iter()
-        .filter(old_enough)
-        .find(|r| r.version[0] > current[0]);
+    let newest = |newer: &dyn Fn(Version) -> bool| {
+        let mut path = releases.iter().filter(|r| newer(r.version)).peekable();
+        let young = path.peek().copied().filter(|r| !old_enough(r));
+        (path.find(old_enough), young)
+    };
+    let (inside, young_inside) = newest(&|v| v[0] == current[0] && v > current);
+    let (beyond, young_beyond) = newest(&|v| v[0] > current[0]);
 
     let mut updates = Vec::new();
     let mut add = |kind, tag: &str| -> forge::Result<()> {
@@ -390,8 +393,7 @@ fn updates_of(
         add(Kind::Major, &r.tag)?;
     }
 
-    let best = beyond.or(inside).map_or(current, |r| r.version);
-    if let Some(r) = releases.first().filter(|r| r.version > best) {
+    for r in [young_inside, young_beyond].into_iter().flatten() {
         let day = r.published_at.strftime("%Y-%m-%d");
         notes.push(format!("`{}` of {day} is too new", r.tag));
     }
@@ -511,6 +513,38 @@ fn or_message<T>(result: Result<T>) -> Result<Result<T, String>> {
     }
 }
 
+/// Repositories, and scope entries that could not be read with the reason.
+type Scope = (Vec<RepoName>, Vec<(RepoName, String)>);
+
+/// The repositories of `scope`, archived ones dropped, and of an `owner/*` entry the forks too.
+/// `only` leaves out the entries and repositories it does not name.
+fn in_scope(forge: &dyn Forge, scope: &[String], only: &[RepoName]) -> Result<Scope> {
+    let wanted =
+        |pattern: &str| only.is_empty() || only.iter().any(|o| owners::matches(pattern, &o.0));
+    let mut repos = Vec::new();
+    let mut failed = Vec::new();
+    for entry in scope.iter().filter(|e| wanted(e)) {
+        let found = match entry.strip_suffix("/*") {
+            Some(owner) => forge.repositories(owner).map(|mut found| {
+                found.retain(|r| !r.fork);
+                Ok(found)
+            }),
+            None => forge
+                .repository(&RepoName(entry.clone()))
+                .map(|r| r.map(|r| vec![r]).ok_or_else(|| UNREADABLE.to_owned())),
+        };
+        let found =
+            or_message(found.map_err(Into::into)).with_context(|| format!("looking up {entry}"))?;
+        match found.and_then(|found| found) {
+            Ok(found) => repos.extend(found.into_iter().filter(|r| !r.archived).map(|r| r.name)),
+            Err(e) => failed.push((RepoName(entry.clone()), e)),
+        }
+    }
+    repos.retain(|r| wanted(&r.0));
+    adoption::sort_dedup(&mut repos);
+    Ok((repos, failed))
+}
+
 /// The plans of every repository in the connections' scope that uses an action, sorted by
 /// connection and name. `only` narrows the scope to the repositories it names.
 pub fn report(
@@ -526,13 +560,20 @@ pub fn report(
     let mut unknown: Vec<&RepoName> = only.iter().collect();
     for conn in connections {
         let forge = forges.forge(conn)?;
-        let mut repos = adoption::in_scope(forge, &config.connections[conn].scope, false)
-            .with_context(|| format!("listing the repositories of connection {}", conn.0))?;
-        adoption::sort_dedup(&mut repos);
-        if !only.is_empty() {
-            repos.retain(|r| only.iter().any(|o| o.0.eq_ignore_ascii_case(&r.0)));
-            unknown.retain(|o| !repos.iter().any(|r| o.0.eq_ignore_ascii_case(&r.0)));
+        let (repos, failed) = in_scope(forge, &config.connections[conn].scope, only)
+            .with_context(|| format!("in connection {}", conn.0))?;
+        let failures = failed.iter().map(|(entry, _)| entry);
+        for found in repos.iter().chain(failures) {
+            unknown.retain(|o| !owners::matches(&found.0, &o.0));
         }
+        let first = plans.len();
+        plans.extend(failed.into_iter().map(|(repo, error)| RepoPlan {
+            connection: conn.clone(),
+            repo,
+            pulls: vec![],
+            notes: vec![],
+            error: Some(error),
+        }));
 
         let read = |repo: &RepoName| -> Result<_> {
             let files = forge.files(repo, &|p| p == REPO_SETTINGS || is_action_file(p))?;
@@ -558,7 +599,7 @@ pub fn report(
         let releases = parallel(&packages, |p| {
             Ok(match forge.releases(p)? {
                 Some(releases) => stable(releases),
-                None => bail!("not found, or not readable"),
+                None => bail!(UNREADABLE),
             })
         })
         .into_iter()
@@ -592,9 +633,13 @@ pub fn report(
                 error,
             });
         }
+        plans[first..].sort_by_key(|p| p.repo.0.to_ascii_lowercase());
     }
     if let Some(repo) = unknown.first() {
-        bail!("{} is in no selected connection's scope", repo.0);
+        bail!(
+            "{} is in no selected connection's scope, or archived",
+            repo.0
+        );
     }
     Ok(plans)
 }
@@ -659,6 +704,15 @@ mod tests {
     }
 
     fn try_report(forge: &FakeForge, default: &str, only: &[&str]) -> Result<Vec<RepoPlan>> {
+        report_scope(forge, default, &["example/*"], only)
+    }
+
+    fn report_scope(
+        forge: &FakeForge,
+        default: &str,
+        scope: &[&str],
+        only: &[&str],
+    ) -> Result<Vec<RepoPlan>> {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("deps.toml"), default).unwrap();
         let conn = ConnectionId("github".into());
@@ -667,7 +721,7 @@ mod tests {
             api_url: "http://unused".into(),
             token: Some(SecretRef::Env("UNUSED".into())),
             app: None,
-            scope: vec!["example/*".into()],
+            scope: scope.iter().map(|s| s.to_string()).collect(),
         };
         let config = Config {
             connections: [(conn.clone(), connection)].into(),
@@ -715,8 +769,8 @@ mod tests {
             [
                 "group/actions/major: octo-org/tool v1.1.0 v2.0.0 6 Major",
                 "group/actions/non-major: octo-org/tool v1.1.0 v1.2.0 3 Minor",
-            ],
-            "v1.2.1 is a day old"
+                "octo-org/tool: `v1.2.1` of 2026-12-26 is too new",
+            ]
         );
         // The same with one more week.
         let old: Vec<_> = TOOL.iter().map(|r| (r.0, r.1, r.2, "2026-10-01")).collect();
@@ -784,6 +838,17 @@ mod tests {
                 "group/actions/major: octo-org/tool v1 v2.0.0 6 Major",
                 "octo-org/tool: the commit behind `v1` is not a release",
             ]
+        );
+        // A pin falls behind its moving tag by design: that is an update, not a wrong commit.
+        let mut behind = forge(
+            &format!("uses: octo-org/tool@{} # v1", sha('1')),
+            &TOOL[2..],
+        );
+        let key = (repo("octo-org/tool"), "v1".to_owned());
+        behind.tags.insert(key, sha('3'));
+        assert_eq!(
+            lines(&behind),
+            ["group/actions/non-major: octo-org/tool v1 v1.2.0 3 Minor"]
         );
         let pinned = format!("uses: octo-org/tool@{} # v1", sha('4'));
         assert_eq!(
@@ -882,6 +947,7 @@ mod tests {
         assert_eq!(group("alice/other"), "own");
         assert_eq!(group("octo-org/tool"), "actions");
 
+        assert!(of(Some("[groups.a]\npackages = [\"o/r\", \"O/R\"]")).is_ok());
         for (own, message) in [
             ("extends = \"other\"", "is not \"default\""),
             ("minimum_age_day = 1", "unknown field"),
@@ -928,6 +994,40 @@ mod tests {
         );
         let e = try_report(&forge, DEFAULT, &["example/nope"]).unwrap_err();
         assert!(e.to_string().contains("example/nope"), "{e}");
+    }
+
+    #[test]
+    fn a_scope_entry_that_cannot_be_read_is_an_error_row() {
+        let rows = |plans: Vec<RepoPlan>| -> Vec<(String, Option<String>)> {
+            plans.into_iter().map(|p| (p.repo.0, p.error)).collect()
+        };
+        let denied = || ForgeError::Forbidden("HTTP 403".into());
+        let scope = &["example/*", "octo-org/gone", "octo-org/denied", "alice/*"];
+        let forge = forge("uses: octo-org/tool@v1.2.0", &TOOL[2..]);
+        forge.fail(Call::Repository(repo("octo-org/denied")), denied());
+        forge.fail(Call::Repositories("alice".into()), denied());
+        let error = |e: &str| Some(e.to_owned());
+        assert_eq!(
+            rows(report_scope(&forge, DEFAULT, scope, &[]).unwrap()),
+            [
+                ("alice/*".into(), error("forge denied access: HTTP 403")),
+                ("example/app".into(), None),
+                (
+                    "octo-org/denied".into(),
+                    error("forge denied access: HTTP 403")
+                ),
+                ("octo-org/gone".into(), error(UNREADABLE)),
+            ]
+        );
+        // Asked for one repository, the others' troubles stay out.
+        let one = |name| rows(report_scope(&forge, DEFAULT, scope, &[name]).unwrap());
+        assert_eq!(one("example/app"), [("example/app".into(), None)]);
+        assert_eq!(
+            one("octo-org/gone"),
+            [("octo-org/gone".into(), error(UNREADABLE))]
+        );
+        forge.fail(Call::Repositories("alice".into()), denied());
+        assert_eq!(one("alice/kit")[0].0, "alice/*");
     }
 
     #[test]

@@ -189,12 +189,17 @@ impl Forge for FakeForge {
         self.record(Call::Files(repo.clone()))?;
         let mut files = self.files.get(repo).cloned().unwrap_or_default();
         files.retain(|f| wanted(&f.path));
+        files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(files)
     }
 
     fn releases(&self, repo: &RepoName) -> Result<Option<Vec<Release>>> {
         self.record(Call::Releases(repo.clone()))?;
-        Ok(self.all_releases.get(repo).cloned())
+        let mut releases = self.all_releases.get(repo).cloned();
+        if let Some(releases) = &mut releases {
+            releases.truncate(100);
+        }
+        Ok(releases)
     }
 
     fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {
