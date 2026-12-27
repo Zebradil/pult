@@ -290,6 +290,11 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
+    /// SHA of the head commit of `branch`; `None` when there is no such branch.
+    fn branch_commit(&self, _repo: &RepoName, _branch: &str) -> Result<Option<String>> {
+        Err(not_supported())
+    }
+
     /// SHA of the commit `tag` points to, annotated tags peeled.
     fn tag_commit(&self, _repo: &RepoName, _tag: &str) -> Result<Option<String>> {
         Err(not_supported())

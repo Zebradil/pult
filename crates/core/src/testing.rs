@@ -40,6 +40,7 @@ pub enum Call {
     EditPull(RepoName, u64),
     Releases(RepoName),
     TagCommit(RepoName, String),
+    BranchCommit(RepoName, String),
     OpenPulls(RepoName),
     Overview(Vec<String>),
 }
@@ -120,6 +121,8 @@ pub struct FakeForge {
     pub files: HashMap<RepoName, Vec<RepoFile>>,
     /// `releases`, by repository.
     pub all_releases: HashMap<RepoName, Vec<Release>>,
+    /// `branch_commit`, by repository and branch.
+    pub heads: HashMap<(RepoName, String), String>,
     /// `tag_commit`, by repository and tag.
     pub tags: HashMap<(RepoName, String), String>,
     /// `open_pulls`, by repository.
@@ -347,6 +350,11 @@ impl Forge for FakeForge {
             releases.truncate(100);
         }
         Ok(releases)
+    }
+
+    fn branch_commit(&self, repo: &RepoName, branch: &str) -> Result<Option<String>> {
+        self.record(Call::BranchCommit(repo.clone(), branch.to_owned()))?;
+        Ok(self.heads.get(&(repo.clone(), branch.to_owned())).cloned())
     }
 
     fn tag_commit(&self, repo: &RepoName, tag: &str) -> Result<Option<String>> {

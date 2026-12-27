@@ -252,6 +252,21 @@ fn paths_and_tags_are_percent_encoded() {
 }
 
 #[test]
+fn branch_commit_is_the_head() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/repos/example/lib/git/ref/heads/v3");
+        then.status(200).body(format!(
+            r#"{{"ref": "refs/heads/v3", "object": {{"sha": "{SHA}", "type": "commit"}}}}"#
+        ));
+    });
+    let gh = github(&server);
+    let lib = repo("example/lib");
+    assert_eq!(gh.branch_commit(&lib, "v3").unwrap().as_deref(), Some(SHA));
+    assert_eq!(gh.branch_commit(&lib, "v4").unwrap(), None);
+}
+
+#[test]
 fn tag_commit_stops_after_five_tag_objects() {
     let server = MockServer::start();
     server.mock(|when, then| {

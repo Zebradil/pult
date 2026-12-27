@@ -384,7 +384,7 @@ fn updates_of(
                 None => {
                     let sha = commit(&pin.tag)?;
                     if sha.is_none() {
-                        problems.push(format!("there is no tag `{}`", pin.tag));
+                        problems.push(format!("there is no tag or branch `{}`", pin.tag));
                     }
                     sha
                 }
@@ -499,9 +499,12 @@ fn plan(
             if let Some(known) = commits.lock().expect("no panic under the lock").get(&key) {
                 return Ok(known.clone());
             }
-            let found = forge
-                .tag_commit(package, tag)?
-                .map(|c| c.to_ascii_lowercase());
+            let mut found = forge.tag_commit(package, tag)?;
+            // Some actions keep `v3` as a branch. A full version has to be a tag.
+            if found.is_none() && version(tag).is_none() {
+                found = forge.branch_commit(package, tag)?;
+            }
+            let found = found.map(|c| c.to_ascii_lowercase());
             commits
                 .lock()
                 .expect("no panic under the lock")
@@ -1467,7 +1470,30 @@ mod tests {
         assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
 
         set_workflow(&mut forge, "uses: octo-org/tool@v1");
-        assert_eq!(refused(&forge), "octo-org/tool: there is no tag `v1`");
+        assert_eq!(
+            refused(&forge),
+            "octo-org/tool: there is no tag or branch `v1`"
+        );
+    }
+
+    #[test]
+    fn a_version_branch_counts_like_a_moving_tag() {
+        let tool = || repo("octo-org/tool");
+        let mut forge = forge("uses: octo-org/tool@v1", &[]);
+        publish(&mut forge, "v1.1.0", '1');
+        forge.heads.insert((tool(), "v1".to_owned()), sha('1'));
+        assert_eq!(run(&forge), ["group/actions/non-major Opened 1"]);
+        let written = forge.written.lock().unwrap();
+        let text = &written.branches[&branch()].0[0].text;
+        assert!(text.contains(&format!("{} # v1.1.0", sha('1'))), "{text}");
+        drop(written);
+
+        // A branch named like a full version is not that release.
+        let tag = (tool(), "v1.1.0".to_owned());
+        let commit = forge.tags.remove(&tag).unwrap();
+        forge.heads.insert(tag, commit);
+        set_workflow(&mut forge, "uses: octo-org/tool@v1.1.0");
+        assert_eq!(refused(&forge), "octo-org/tool: there is no tag `v1.1.0`");
     }
 
     #[test]
