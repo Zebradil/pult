@@ -332,7 +332,7 @@ fn updates_of(
         return Ok((vec![], vec![what]));
     };
     if releases.is_empty() {
-        return Ok((vec![], vec!["publishes no releases".to_owned()]));
+        notes.push("publishes no releases".to_owned());
     }
     let (current, tag) = match version(&pin.tag) {
         Some(v) => {
@@ -348,14 +348,24 @@ fn updates_of(
                 None => commit(&pin.tag)?,
             };
             let mut found = None;
-            for r in releases.iter().filter(|r| r.version.starts_with(&parts)) {
+            // The tag's own releases first; a wrong comment can hide another one.
+            let (own, others): (Vec<_>, Vec<_>) = releases
+                .iter()
+                .filter(|r| r.version[0] == parts[0])
+                .partition(|r| r.version.starts_with(&parts));
+            for r in own.into_iter().chain(others) {
                 if sha.is_some() && commit(&r.tag)? == sha {
+                    if !r.version.starts_with(&parts) {
+                        notes.push(format!("the commit behind `{}` is `{}`", pin.tag, r.tag));
+                    }
                     found = Some((r.version, Some(r.tag.as_str())));
                     break;
                 }
             }
             found.unwrap_or_else(|| {
-                notes.push(format!("the commit behind `{}` is not a release", pin.tag));
+                if !releases.is_empty() {
+                    notes.push(format!("the commit behind `{}` is not a release", pin.tag));
+                }
                 // Nothing with the same first number may replace it: that could be a step back.
                 ([parts[0], u64::MAX, u64::MAX], None)
             })
@@ -379,7 +389,7 @@ fn updates_of(
                 tag: tag.to_owned(),
                 sha,
             }),
-            None => notes.push(format!("release `{tag}` has no tag")),
+            None => notes.push(format!("there is no tag `{tag}`")),
         }
         Ok(())
     };
@@ -864,6 +874,53 @@ mod tests {
             lines(&forge("uses: 'octo-org/tool@v1.2.1'", &TOOL[1..])),
             ["group/actions/non-major: octo-org/tool v1.2.1 v1.2.1 4 Pin"]
         );
+    }
+
+    #[test]
+    fn a_commit_counts_more_than_a_wrong_comment() {
+        let releases = [
+            ("octo-org/tool", "v1.3.1", '3', "2026-10-03"),
+            ("octo-org/tool", "v1.3.0", '2', "2026-10-02"),
+            ("octo-org/tool", "v1.2.0", '1', "2026-10-01"),
+        ];
+        let pinned = format!("uses: octo-org/tool@{} # v1.2", sha('2'));
+        assert_eq!(
+            lines(&forge(&pinned, &releases)),
+            [
+                "group/actions/non-major: octo-org/tool v1.2 v1.3.1 3 Patch",
+                "octo-org/tool: the commit behind `v1.2` is `v1.3.0`",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_package_without_releases_still_has_its_tags_checked() {
+        let without = |uses: &str| {
+            let mut forge = forge(uses, &[]);
+            forge.all_releases.insert(repo("octo-org/tool"), vec![]);
+            let key = (repo("octo-org/tool"), "v1.0.0".to_owned());
+            forge.tags.insert(key, sha('1'));
+            lines(&forge)
+        };
+        let none = "octo-org/tool: publishes no releases";
+        let pinned = |c| format!("uses: octo-org/tool@{} # v1.0.0", sha(c));
+        assert_eq!(without(&pinned('1')), [none]);
+        assert_eq!(
+            without(&pinned('9')),
+            [
+                none,
+                "octo-org/tool: the pinned commit is not the one of `v1.0.0`"
+            ]
+        );
+        assert_eq!(
+            without("uses: octo-org/tool@v1.0.0"),
+            [
+                "group/actions/non-major: octo-org/tool v1.0.0 v1.0.0 1 Pin",
+                none
+            ],
+            "a commit needs no release"
+        );
+        assert_eq!(without("uses: octo-org/tool@v1"), [none]);
     }
 
     #[test]

@@ -855,10 +855,14 @@ references.
 
 ### 14.2 Versions
 
-A version is `1.2.3` or `v1.2.3`. `v1` and `v1.2` are moving tags: pult takes the release whose commit is the pinned
-one, or the one the tag points at now. If that commit is no release, only a higher first number counts as newer. New
-versions come from the published releases that are not prereleases, the 100 most recent ones. A release counts once it
-is `minimum_age_days` old by the forge's publish time, which its author cannot set.
+A version is `1.2.3` or `v1.2.3`. `v1` and `v1.2` are moving tags: pult looks for the release whose commit is the pinned
+one, or the one the tag points at now, among the releases with the same first number. A commit of `v1.3.0` with the
+comment `# v1.2` therefore counts as `v1.3.0`, with a note. If the commit is no release, only a higher first number counts
+as newer.
+
+New versions come from the published releases that are not prereleases, the 100 most recent ones. A release counts once
+it is `minimum_age_days` old by the forge's publish time, which its author cannot set. Without releases there is nothing
+newer, but tags are still checked and a missing commit is still added.
 
 A tag that was moved to another commit after its release is not recognised as young: its release keeps the old date.
 
