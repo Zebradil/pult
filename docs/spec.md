@@ -182,6 +182,7 @@ include = ["example/repo"]   # optional: repositories scanned although outside t
 ```toml
 # deps.toml
 minimum_age_days = 7         # default
+ignore = ["alice/docs-kit"]  # never updated; `owner/*` or `owner/repo`
 
 [groups.actions]             # one pull request for all of its packages
 packages = ["*"]             # `*`, `owner/*` or `owner/repo`
@@ -193,6 +194,9 @@ minimum_age_days = 0         # instead of the general one
 
 A package belongs to the group with the most precise pattern: `owner/repo`, then `owner/*`, then `*`. The same pattern
 in two groups is an error. A package in no group gets a pull request of its own.
+
+`ignore` wins over the groups. It is for packages that something else updates, or that have to stay at a version. pult
+reads nothing about them, gives no note, and closes its open pull requests for them.
 
 A repository can hold the same settings in `.pult/deps.toml`. That file replaces `deps.toml` for the repository, unless it
 starts from it:
