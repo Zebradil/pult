@@ -352,10 +352,10 @@ fn writes_a_branch_as_one_commit() {
                 then.status(201).body(format!(r#"{{"sha": "{sha}"}}"#));
             })
         };
-        let entry = serde_json::json!(
-            {"path": "action.yml", "mode": "100644", "type": "blob", "content": "x\n"}
-        );
-        let tree = serde_json::json!({"base_tree": "tree0", "tree": [entry]});
+        let tree = serde_json::json!({"base_tree": "tree0", "tree": [
+            {"path": "action.yml", "mode": "100644", "type": "blob", "content": "x\n"},
+            {"path": "run/action.yml", "mode": "100755", "type": "blob", "content": "x\n"},
+        ]});
         // No author: GitHub then signs it as the App's bot.
         let commit = serde_json::json!({"message": "m", "tree": "tree1", "parents": [COMMIT]});
         let calls = [
@@ -363,10 +363,12 @@ fn writes_a_branch_as_one_commit() {
             post("commits", commit, "new"),
             moves(&server, expected.unwrap_or(ZERO), "new", MOVED),
         ];
-        let files = [RepoFile {
-            path: "action.yml".into(),
-            text: "x\n".into(),
-        }];
+        let files =
+            [("action.yml", false), ("run/action.yml", true)].map(|(path, executable)| RepoFile {
+                path: path.into(),
+                text: "x\n".into(),
+                executable,
+            });
         let write = BranchWrite {
             branch: "pult/x",
             expected,
@@ -402,7 +404,7 @@ fn a_branch_is_deleted_only_at_the_expected_commit() {
 }
 
 #[test]
-fn opens_and_closes_pull_requests() {
+fn opens_a_pull_request() {
     let server = MockServer::start();
     let github = bot(&server);
     let repo = RepoName("alice/a".into());
@@ -422,26 +424,6 @@ fn opens_and_closes_pull_requests() {
     });
     let url = github.create_pull(&repo, "pult/x", "t", "b").unwrap();
     assert_eq!(url, "https://example.test/5");
-
-    let closed = server.mock(|when, then| {
-        when.method(httpmock::Method::PATCH)
-            .path("/repos/alice/a/pulls/5")
-            .json_body(serde_json::json!({"state": "closed"}));
-        then.status(200).body("{}");
-    });
-    github.close_pull(&repo, 5).unwrap();
-    closed.assert();
-    // GitHub rejects closing pull request 6, which went with its branch, and 7 for another reason.
-    for (number, state) in [(6, "closed"), (7, "open")] {
-        let path = format!("/repos/alice/a/pulls/{number}");
-        server.mock(|when, then| {
-            when.method(httpmock::Method::PATCH).path(&path);
-            then.status(422);
-        });
-        let body = format!(r#"{{"state": "{state}", "mergeable": null}}"#);
-        answer(&server, &path, body);
-        assert_eq!(github.close_pull(&repo, number).is_ok(), state == "closed");
-    }
 }
 
 #[test]
@@ -461,19 +443,37 @@ fn finds_declined_pull_requests_on_every_page() {
             ));
         });
     };
-    let node = |branch: &str, fork: bool, body: &str| {
-        format!(r#"{{"headRefName": "{branch}", "isCrossRepository": {fork}, "body": "{body}"}}"#)
+    let alice = r#"{"__typename": "User", "login": "alice"}"#;
+    let node = |branch: &str, fork: bool, actor: &str, body: &str| {
+        format!(
+            r#"{{"headRefName": "{branch}", "isCrossRepository": {fork}, "body": "{body}",
+                "timelineItems": {{"nodes": [{{"actor": {actor}}}]}}}}"#
+        )
     };
-    let first = [node("pult/a", false, "one"), node("pult/a", true, "fork")].join(",");
-    page(serde_json::Value::Null, "c1", &first);
+    let first = [
+        node("pult/a", false, alice, "one"),
+        node("pult/a", true, alice, "fork"),
+        node(
+            "pult/a",
+            false,
+            r#"{"__typename": "Bot", "login": "pult-bot"}"#,
+            "closed by pult",
+        ),
+    ];
+    page(serde_json::Value::Null, "c1", &first.join(","));
     let second = [
-        node("feature", false, "other"),
-        node("pult/b", false, "two"),
-    ]
-    .join(",");
-    page("c1".into(), "", &second);
+        node("feature", false, alice, "other"),
+        node("pult/b", false, "null", "account gone"),
+        node(
+            "pult/b",
+            false,
+            r#"{"__typename": "User", "login": "pult-bot"}"#,
+            "namesake",
+        ),
+    ];
+    page("c1".into(), "", &second.join(","));
     let found = bot(&server).declined_pulls(&RepoName("alice/a".into()), "pult/");
-    assert_eq!(found.unwrap(), ["one", "two"]);
+    assert_eq!(found.unwrap(), ["one", "account gone", "namesake"]);
 }
 
 #[test]

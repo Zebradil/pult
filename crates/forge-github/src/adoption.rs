@@ -168,8 +168,9 @@ pub(crate) fn latest_release(client: &Client, repo: &RepoName) -> Result<Option<
     Ok(release.map(|r| r.tag_name))
 }
 
-/// Modes of a regular file in a Git tree; symlinks, submodules and directories have others.
-const REGULAR: [&str; 2] = ["100644", "100755"];
+/// Modes of a file in a Git tree; symlinks, submodules and directories have others.
+pub(crate) const REGULAR: &str = "100644";
+pub(crate) const EXECUTABLE: &str = "100755";
 
 pub(crate) fn files(
     client: &Client,
@@ -197,7 +198,7 @@ pub(crate) fn files(
     }
     let mut files = Vec::new();
     for node in tree.tree {
-        if !REGULAR.contains(&node.mode.as_str()) || !wanted(&node.path) {
+        if ![REGULAR, EXECUTABLE].contains(&node.mode.as_str()) || !wanted(&node.path) {
             continue;
         }
         let file = format!("{base}/contents/{}?ref={commit}", path(&node.path));
@@ -205,6 +206,7 @@ pub(crate) fn files(
         let res = client.get(&file, "application/vnd.github.raw+json")?.call();
         let mut res = required(&what, check(&what, res)?)?;
         files.push(RepoFile {
+            executable: node.mode == EXECUTABLE,
             path: node.path,
             text: res.body_mut().read_to_string().with_context(|| what)?,
         });

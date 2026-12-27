@@ -769,6 +769,7 @@ mod tests {
         RepoFile {
             path: path.to_owned(),
             text: text.to_owned(),
+            executable: false,
         }
     }
 
@@ -1231,7 +1232,6 @@ mod tests {
                     | Call::DeleteBranch(..)
                     | Call::CreatePull(..)
                     | Call::EditPull(..)
-                    | Call::ClosePull(..)
             )
         };
         forge.calls().iter().filter(is_write).count()
@@ -1364,7 +1364,16 @@ mod tests {
             ["group/actions/non-major Foreign 1"],
             "to close"
         );
-        // Also when its pull request is gone.
+        // Also when the branch is gone and its pull request not closed yet.
+        let theirs = forge.written.lock().unwrap().branches.remove(&branch());
+        for text in ["uses: octo-org/tool@v1.1.0", ""] {
+            set_workflow(&mut forge, text);
+            assert_eq!(run(&forge), ["group/actions/non-major Foreign 1"], "{text}");
+        }
+        let mut written = forge.written.lock().unwrap();
+        written.branches.insert(branch(), theirs.unwrap());
+        drop(written);
+        // And when its pull request is gone.
         forge.written.lock().unwrap().pulls[0].open = false;
         set_workflow(&mut forge, "uses: octo-org/tool@v1.1.0");
         assert_eq!(
@@ -1414,11 +1423,6 @@ mod tests {
 
         set_workflow(&mut forge, "");
         broken(&forge, Call::DeleteBranch(app(), BRANCH.into()));
-        assert!(
-            forge.written.lock().unwrap().pulls[0]
-                .body
-                .contains("v1.1.1")
-        );
         assert_eq!(run(&forge), ["group/actions/non-major Closed 1"]);
         assert!(forge.written.lock().unwrap().branches.is_empty());
     }
@@ -1432,7 +1436,11 @@ mod tests {
             let written = forge.written.lock().unwrap();
             assert_eq!(written.branches[&branch()].1.commit, "theirs");
             assert!(written.pulls[0].open);
-            assert!(written.pulls[0].body.contains("v1.1.1"), "says what it was");
+            assert!(
+                !forge
+                    .calls()
+                    .contains(&Call::EditPull(repo("example/app"), 1))
+            );
         };
         let mut to_update = with_open_pull();
         publish(&mut to_update, "v1.2.0", '3');
@@ -1460,6 +1468,18 @@ mod tests {
 
         set_workflow(&mut forge, "uses: octo-org/tool@v1");
         assert_eq!(refused(&forge), "octo-org/tool: there is no tag `v1`");
+    }
+
+    #[test]
+    fn keeps_the_executable_bit() {
+        for executable in [false, true] {
+            let mut forge = forge("uses: octo-org/tool@v1.1.0", &[]);
+            publish(&mut forge, "v1.1.0", '1');
+            forge.files.get_mut(&repo("example/app")).unwrap()[0].executable = executable;
+            assert_eq!(run(&forge), ["group/actions/non-major Opened 1"]);
+            let written = forge.written.lock().unwrap();
+            assert_eq!(written.branches[&branch()].0[0].executable, executable);
+        }
     }
 
     #[test]

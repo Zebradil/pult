@@ -92,6 +92,8 @@ pub struct RepoFile {
     pub path: String,
     /// Content.
     pub text: String,
+    /// It has the executable bit.
+    pub executable: bool,
 }
 
 /// Files of a repository at one commit.
@@ -298,8 +300,8 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// Descriptions of the pull requests that were closed without a merge and whose head branch
-    /// starts with `prefix`, forks' left out.
+    /// Descriptions of the pull requests that someone other than this identity closed without a
+    /// merge and whose head branch starts with `prefix`, forks' left out.
     fn declined_pulls(&self, _repo: &RepoName, _prefix: &str) -> Result<Vec<String>> {
         Err(not_supported())
     }
@@ -321,7 +323,7 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// Delete `branch`. Fails, with the branch untouched, when its head is not `expected` at that
+    /// Delete `branch`, which closes its pull request. Fails, with the branch untouched, when its head is not `expected` at that
     /// moment.
     fn delete_branch(&self, _repo: &RepoName, _branch: &str, _expected: &str) -> Result<()> {
         Err(not_supported())
@@ -340,11 +342,6 @@ pub trait Forge: Send + Sync {
 
     /// Replace title and description.
     fn edit_pull(&self, _repo: &RepoName, _number: u64, _title: &str, _body: &str) -> Result<()> {
-        Err(not_supported())
-    }
-
-    /// Close a pull request. Idempotent.
-    fn close_pull(&self, _repo: &RepoName, _number: u64) -> Result<()> {
         Err(not_supported())
     }
 

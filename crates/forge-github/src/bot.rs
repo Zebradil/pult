@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::adoption::path;
+use crate::adoption::{EXECUTABLE, REGULAR, path};
 use crate::client::Client;
 use crate::overview::{Answer, PageInfo, answer, failed};
 use crate::pulls::User;
@@ -43,7 +43,12 @@ const DECLINED: &str = "query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: [CLOSED], first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
-      nodes { headRefName isCrossRepository body }
+      nodes {
+        headRefName isCrossRepository body
+        timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
+          nodes { ... on ClosedEvent { actor { __typename login } } }
+        }
+      }
     }
   }
 }";
@@ -89,12 +94,38 @@ struct ClosedPull {
     head_ref_name: String,
     is_cross_repository: bool,
     body: String,
+    timeline_items: Closings,
+}
+
+impl ClosedPull {
+    fn closed_by(&self, bot: &str) -> bool {
+        // GraphQL leaves the `[bot]` out of a login.
+        let is = |a: &Actor| a.kind == "Bot" && bot.strip_suffix("[bot]") == Some(&a.login);
+        let last = self.timeline_items.nodes.last();
+        last.and_then(|c| c.actor.as_ref()).is_some_and(is)
+    }
+}
+
+#[derive(Deserialize)]
+struct Closings {
+    nodes: Vec<Closing>,
+}
+
+#[derive(Deserialize)]
+struct Closing {
+    /// `null` when the account is gone.
+    actor: Option<Actor>,
+}
+
+#[derive(Deserialize)]
+struct Actor {
+    #[serde(rename = "__typename")]
+    kind: String,
+    login: String,
 }
 
 #[derive(Deserialize)]
 struct Pull {
-    #[serde(default)]
-    state: String,
     /// `null` while GitHub computes it.
     mergeable: Option<bool>,
 }
@@ -137,6 +168,7 @@ pub(crate) fn declined_pulls(
     repo: &RepoName,
     prefix: &str,
 ) -> Result<Vec<String>> {
+    let me = client.bot_login()?;
     let mut bodies = Vec::new();
     let mut after = None;
     loop {
@@ -149,6 +181,7 @@ pub(crate) fn declined_pulls(
             page.nodes
                 .into_iter()
                 .filter(|p| !p.is_cross_repository && p.head_ref_name.starts_with(prefix))
+                .filter(|p| !p.closed_by(&me))
                 .map(|p| p.body),
         );
         if !page.page_info.has_next_page {
@@ -231,7 +264,6 @@ pub(crate) fn has_conflict(client: &Client, repo: &RepoName, number: u64) -> Res
     Ok(conflict)
 }
 
-// shortcut: a written file loses its executable bit; keep the mode once pult edits scripts.
 pub(crate) fn write_branch(
     client: &Client,
     repo: &RepoName,
@@ -244,7 +276,10 @@ pub(crate) fn write_branch(
     let entries: Vec<_> = write
         .files
         .iter()
-        .map(|f| json!({"path": f.path, "mode": "100644", "type": "blob", "content": f.text}))
+        .map(|f| {
+            let mode = if f.executable { EXECUTABLE } else { REGULAR };
+            json!({"path": f.path, "mode": mode, "type": "blob", "content": f.text})
+        })
         .collect();
     let tree: Sha = client.post(
         &format!("{git}/trees"),
@@ -259,6 +294,7 @@ pub(crate) fn write_branch(
     move_branch(client, repo, write.branch, before, &commit.sha)
 }
 
+/// GitHub closes the pull request too, in the name of who deleted the branch.
 pub(crate) fn delete_branch(
     client: &Client,
     repo: &RepoName,
@@ -294,17 +330,4 @@ pub(crate) fn edit_pull(
 ) -> Result<()> {
     let edit = json!({"title": title, "body": body});
     client.patch_json(&format!("{}/pulls/{number}", base(repo)), &edit)
-}
-
-pub(crate) fn close_pull(client: &Client, repo: &RepoName, number: u64) -> Result<()> {
-    let url = format!("{}/pulls/{number}", base(repo));
-    let Err(e) = client.patch_json(&url, &json!({"state": "closed"})) else {
-        return Ok(());
-    };
-    // Deleting its branch makes GitHub close a pull request too. A change in that moment is a 422.
-    std::thread::sleep(Duration::from_secs(1));
-    match client.get_json::<Pull>(&url)? {
-        Some(p) if p.state == "closed" => Ok(()),
-        _ => Err(e),
-    }
 }

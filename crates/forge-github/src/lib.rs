@@ -149,10 +149,6 @@ impl Forge for GitHub {
         bot::edit_pull(&self.client, repo, number, title, body)
     }
 
-    fn close_pull(&self, repo: &RepoName, number: u64) -> Result<()> {
-        bot::close_pull(&self.client, repo, number)
-    }
-
     fn overview(&self, scope: &[String]) -> Result<Overview> {
         overview::overview(&self.client, scope)
     }

@@ -38,7 +38,6 @@ pub enum Call {
     DeleteBranch(RepoName, String),
     CreatePull(RepoName, String),
     EditPull(RepoName, u64),
-    ClosePull(RepoName, u64),
     Releases(RepoName),
     TagCommit(RepoName, String),
     OpenPulls(RepoName),
@@ -54,6 +53,8 @@ pub struct FakePull {
     pub body: String,
     pub open: bool,
     pub merged: bool,
+    /// pult closed it, by deleting its branch.
+    pub closed_by_pult: bool,
     pub conflict: Option<bool>,
 }
 
@@ -258,7 +259,8 @@ impl Forge for FakeForge {
         let declined = written
             .pulls
             .iter()
-            .filter(|p| p.repo == *repo && p.branch.starts_with(prefix) && !p.open && !p.merged);
+            .filter(|p| p.repo == *repo && p.branch.starts_with(prefix))
+            .filter(|p| !p.open && !p.merged && !p.closed_by_pult);
         Ok(declined.map(|p| p.body.clone()).collect())
     }
 
@@ -300,7 +302,10 @@ impl Forge for FakeForge {
         written.branches.remove(&(repo.clone(), branch.to_owned()));
         // As GitHub does.
         for p in &mut written.pulls {
-            p.open &= p.repo != *repo || p.branch != branch;
+            if p.open && p.repo == *repo && p.branch == branch {
+                p.open = false;
+                p.closed_by_pult = true;
+            }
         }
         Ok(())
     }
@@ -321,6 +326,7 @@ impl Forge for FakeForge {
             body: body.to_owned(),
             open: true,
             merged: false,
+            closed_by_pult: false,
             conflict: Some(false),
         });
         Ok(format!("https://example.test/{}", written.pulls.len()))
@@ -331,12 +337,6 @@ impl Forge for FakeForge {
         let pull = &mut self.written.lock().unwrap().pulls[number as usize - 1];
         pull.title = title.to_owned();
         pull.body = body.to_owned();
-        Ok(())
-    }
-
-    fn close_pull(&self, repo: &RepoName, number: u64) -> Result<()> {
-        self.record(Call::ClosePull(repo.clone(), number))?;
-        self.written.lock().unwrap().pulls[number as usize - 1].open = false;
         Ok(())
     }
 

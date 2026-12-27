@@ -92,7 +92,7 @@ fn render(plans: &[RepoPlan]) -> String {
                 Done::Unchanged => "already up to date",
                 Done::Pending => "unchanged, GitHub is still checking it for conflicts",
                 Done::Closed => "closed, nothing left to update",
-                Done::Foreign => "left alone, someone else pushed to its branch",
+                Done::Foreign => "left alone, its branch is gone or someone else pushed to it",
                 Done::Skipped => "skipped, closed earlier without a merge",
             };
             let url = a.url.as_deref().unwrap_or_default();

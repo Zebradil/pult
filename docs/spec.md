@@ -909,12 +909,13 @@ incomplete plan would look finished. A repository whose last reference is gone i
 - **Update:** when the planned versions change or the pull request has a conflict, the branch gets a new commit in place of
   the old one. Otherwise nothing is written. When GitHub has not worked out within 3 seconds whether there is a conflict,
   the output says so and the next run looks again.
-- **Close:** when its updates are no longer planned, the branch is deleted and the pull request closed. The branch goes
-  first: if that fails, the pull request is still open and the next run tries again.
+- **Close:** when its updates are no longer planned, the branch is deleted, and GitHub closes the pull request with it. If
+  that fails, the pull request is still open and the next run tries again.
 - **Skip:** a version is not proposed again after a person closed a pull request for it without a merge, whatever group
-  the package was in. A later version is. Pull requests pult closed itself do not count.
+  the package was in. A later version is. GitHub records who closed a pull request; those pult closed do not count.
 - **Leave alone:** pult writes a branch only while its head commit is its own: the App's bot is the author, GitHub the
-  committer. After anyone else's push, "Update branch" included, pult neither changes nor closes the pull request.
+  committer. After anyone else's push, "Update branch" included, pult neither changes nor closes the pull request. The
+  same goes for an open pull request whose branch is gone.
 
 Creating, replacing and deleting a branch goes through GraphQL `updateRefs` with the commit pult looked at: GitHub refuses
 the write when the branch has moved since. The REST calls have no such check.

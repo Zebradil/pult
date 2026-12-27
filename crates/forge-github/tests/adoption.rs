@@ -309,14 +309,15 @@ fn files_reads_the_wanted_regular_files() {
     let files = github(&server)
         .files(&repo("example/app"), &|p| p.ends_with(".yml"))
         .unwrap();
-    let file = |path: &str| RepoFile {
+    let file = |path: &str, executable| RepoFile {
         path: path.into(),
         text: "on: push\n".into(),
+        executable,
     };
     assert_eq!(files.commit, SHA);
     assert_eq!(
         files.files,
-        [file(".github/Z.yml"), file(".github/a b.yml")],
+        [file(".github/Z.yml", true), file(".github/a b.yml", false)],
         "sorted, no symlink, no unwanted file"
     );
 }

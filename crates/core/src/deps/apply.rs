@@ -174,6 +174,7 @@ fn edit(files: &[RepoFile], updates: &[Update]) -> Result<Vec<RepoFile>> {
             edited.push(RepoFile {
                 path: file.path.clone(),
                 text,
+                executable: file.executable,
             });
         }
     }
@@ -250,7 +251,8 @@ fn apply_one(
         let known = open.remove(branch);
         let url = known.as_ref().map(|p| p.url.clone());
         let head = forge.branch(repo, branch)?;
-        if head.as_ref().is_some_and(|h| !h.own) {
+        // The branch of an open pull request can only be missing for a moment, while it is closing.
+        if head.as_ref().map_or(known.is_some(), |h| !h.own) {
             act(branch, Done::Foreign, url);
             continue;
         }
@@ -299,16 +301,8 @@ fn apply_one(
             act(&branch, Done::Foreign, Some(p.url));
             continue;
         };
-        // Without its marks a closed pull request does not count as declined.
-        let body = "Nothing is left to update here, so pult closed this pull request.\n";
-        forge.edit_pull(repo, p.number, &p.title, body)?;
-        // The branch goes first: as long as it is there the pull request stays open, and the next
-        // run finds it.
-        if let Err(e) = forge.delete_branch(repo, &branch, &head.commit) {
-            forge.edit_pull(repo, p.number, &p.title, &p.body)?;
-            return Err(e.into());
-        }
-        forge.close_pull(repo, p.number)?;
+        // The forge closes the pull request with its branch, in one step that fails after a push.
+        forge.delete_branch(repo, &branch, &head.commit)?;
         act(&branch, Done::Closed, Some(p.url));
     }
     Ok(())
