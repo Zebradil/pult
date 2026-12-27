@@ -1,6 +1,7 @@
 //! Secret references and their resolution (spec §2.3). A [`SecretRef`] in config says where a
-//! secret lives; [`SecretRef::resolve`] reads it. Errors and `Debug` output never contain the value,
-//! nor anything a secret command printed or was given as arguments.
+//! secret lives; [`SecretRef::resolve`] reads it. Its errors never contain the value, nor anything
+//! a secret command printed or was given as arguments. `Debug` hides a resolved [`Secret`], but
+//! prints a [`SecretRef`] in full, arguments included.
 
 use std::fmt;
 use std::io::Read;
