@@ -123,7 +123,7 @@ pub(crate) fn workflow_files(client: &Client, repo: &RepoName) -> Result<Vec<Str
         }
         let file = format!("{base}{}", path(&e.path));
         let what = format!("GET {file}");
-        let req = client.get(&file, "application/vnd.github.raw+json");
+        let req = client.get(&file, "application/vnd.github.raw+json")?;
         // A file deleted between the listing and this read is skipped.
         if let Some(mut res) = check(&what, req.call())? {
             texts.push(res.body_mut().read_to_string().with_context(|| what)?);

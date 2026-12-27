@@ -71,14 +71,34 @@ scope = ["alice/*", "octo-org/*"]   # repositories for `adoption` and `serve`
 ```
 
 - The table key (`github` above) is the connection id. It appears in the store, in `--connection` and in `--json`.
+- A connection has exactly one of `token` and `app` (below).
 - `token` is a secret reference (§2.3). The notifications API needs a user token; a gh OAuth token works.
   Fine-grained and GitHub App tokens can't read notifications: GitHub documents these endpoints for classic
   personal access tokens only.
 - `scope` lists `owner/*` and `owner/repo` patterns, matched case-insensitively. Notifications are not filtered by
   scope: the inbox is the user's.
 - Several connections are allowed; `pult sync` handles them in turn. v1 is tested with one.
-- v1 has one identity per connection. The GitHub App identity for writes, foreseen in the architecture for PRs pult
-  opens, waits until a feature opens PRs (autopilot); a v1 config that names one is rejected.
+
+A connection can be a GitHub App instead ([ADR 0013](adr/0013-github-app-identity.md)):
+
+```toml
+[connections.dashboard]
+forge = "github"
+app = { id = "Iv23abc", private_key = { file = "/run/secrets/pult-app.pem" } }
+scope = ["alice/*", "octo-org/*"]
+```
+
+- `id` is the App's client ID or App ID; `private_key` is a secret reference to the PEM file GitHub hands out.
+- The App must be installed on every owner in `scope`. Each request uses the installation of the owner it asks about.
+  For an owner without one, or with a suspended one, another installation reads the public data, and the dashboard warns
+  that private data is missing. It also warns about an `owner/*` entry when that owner installed the App on selected
+  repositories only.
+- Without any active installation the App has no token at all, not even for public data: the refresh fails, the rows of
+  the last one stay, and the dashboard names this reason.
+- `pult serve` needs these repository permissions, all read-only: Checks, Commit statuses, Contents, Metadata and
+  Pull requests.
+- An App has no inbox and no user, so `sync`, `owners generate` and the `owner/*` entries of `adoption` need a
+  connection with a token. They fail with an error that says so.
 
 ### 2.3 Secret references
 

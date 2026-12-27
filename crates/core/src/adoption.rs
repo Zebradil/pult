@@ -262,7 +262,11 @@ pub fn report(
                     .libraries
                     .push(usage),
                 // Every later repository would fail the same way.
-                Err(e @ (ForgeError::Unauthorized(_) | ForgeError::RateLimited { .. })) => {
+                Err(
+                    e @ (ForgeError::Unauthorized(_)
+                    | ForgeError::NotInstalled
+                    | ForgeError::RateLimited { .. }),
+                ) => {
                     return Err(e).with_context(|| format!("scanning {}", repo.0));
                 }
                 Err(e) => {
@@ -439,7 +443,8 @@ mod tests {
         let connection = Connection {
             forge: ForgeKind::Github,
             api_url: "http://unused".into(),
-            token: SecretRef::Env("UNUSED".into()),
+            token: Some(SecretRef::Env("UNUSED".into())),
+            app: None,
             scope: scope.iter().map(|s| s.to_string()).collect(),
         };
         Config {

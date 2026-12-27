@@ -48,7 +48,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 
 | File | Owner | Holds |
 | --- | --- | --- |
-| `src/lib.rs` | M2, extended by M8 | `GitHub` (constructor from API URL and token) and its `Forge` impl. |
+| `src/lib.rs` | M2, extended by M8 | `GitHub` (constructors from a token and from a GitHub App) and its `Forge` impl. |
 | `src/client.rs` | M2 | HTTP: auth header, API version header, conditional GET, pagination via `Link`, status to `ForgeError` mapping. |
 | `src/notifications.rs` | M2 | Polling, cursor, dedupe, thread mapping, web URL derivation (spec §6.2). |
 | `src/pulls.rs` | M2 | PR facts (spec §3.2). |
@@ -57,6 +57,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `tests/*.rs`, `tests/fixtures/*.json` | M2 | Adapter tests against a mocked server ([ADR 0004](adr/0004-http-mocking-with-httpmock.md)). |
 | `src/adoption.rs` | M8 | Workflow files, releases, tag commits, open PRs (spec §12). |
 | `src/overview.rs` | M9 | The GraphQL query behind the dashboard (spec §13.1). |
+| `src/app.rs` | M9 | GitHub App identity: the signed JWT and the installations (spec §2.2). |
 
 ### 2.3 `pult-cli`
 

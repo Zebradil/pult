@@ -1,6 +1,7 @@
 //! GitHub forge adapter for pult: the `Forge` trait over the GitHub REST API with blocking `ureq`.
 
 mod adoption;
+mod app;
 mod client;
 mod notifications;
 mod overview;
@@ -11,9 +12,10 @@ mod runs;
 use pult_core::domain::{Permission, PullFacts, RepoName, Team, Thread, ThreadId, WorkflowRun};
 use pult_core::forge::{Forge, OpenPull, Overview, Poll, PollCursor, Repository, Result};
 
-use crate::client::Client;
+use crate::app::App;
+use crate::client::{Auth, Client};
 
-/// One GitHub connection authenticated with a user token.
+/// One GitHub connection authenticated with a token or as a GitHub App.
 pub struct GitHub {
     client: Client,
 }
@@ -23,8 +25,18 @@ impl GitHub {
     /// Enterprise `https://host/api/v3`) authenticated with `token`.
     pub fn new(api_url: &str, token: &str) -> Self {
         Self {
-            client: Client::new(api_url, token),
+            client: Client::new(api_url, Auth::Token(token.to_owned())),
         }
+    }
+
+    /// A connection as the GitHub App `id` (its client ID or App ID) with its private key in PEM
+    /// form. It reaches repositories only: GitHub keeps notifications, the current user and their
+    /// repository list for user tokens.
+    pub fn with_app(api_url: &str, id: &str, private_key: &str) -> Result<Self> {
+        let app = App::new(id, private_key)?;
+        Ok(Self {
+            client: Client::new(api_url, Auth::App(app, Default::default())),
+        })
     }
 }
 

@@ -27,7 +27,7 @@ pub(crate) fn failed_run(client: &Client, thread: &Thread) -> Result<Option<Work
     let what = format!("GET {path}");
     let (workflow, branch) = parse_title(&thread.title).unzip();
     let mut req = client
-        .get(&path, JSON)
+        .get(&path, JSON)?
         .query("status", "failure")
         .query("per_page", "100");
     if let Some(branch) = branch {

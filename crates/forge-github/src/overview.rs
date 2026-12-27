@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
+use crate::app::Coverage;
 use crate::client::{Client, decode, rate_limit_reset};
 
 /// GitHub ends a GraphQL query after 10 s; 20 repositories took 8 s.
@@ -208,10 +209,41 @@ pub(crate) fn overview(client: &Client, scope: &[String]) -> Result<Overview> {
             _ => names.push((owner, name)),
         }
     }
-    for batch in names.chunks(PAGE) {
+    for batch in batches(&mut names) {
         by_name(client, batch, &mut out)?;
     }
+    let mut owners: Vec<(String, bool)> = scope
+        .iter()
+        .filter_map(|s| s.split_once('/'))
+        .map(|(owner, name)| (owner.to_ascii_lowercase(), name == "*"))
+        .collect();
+    // The wildcard entry of an owner sorts first and stays.
+    owners.sort_by_key(|(owner, all)| (owner.clone(), !all));
+    owners.dedup_by(|a, b| a.0 == b.0);
+    for (owner, all) in owners {
+        match client.coverage(&owner)? {
+            // A repository named in the scope and not selected already has its own warning.
+            Coverage::Selected if all => out.warnings.push(format!(
+                "{owner}/*: the GitHub App is installed on selected repositories only, so other \
+                 private ones are missing"
+            )),
+            Coverage::Public => out.warnings.push(format!(
+                "{owner}: the GitHub App is not installed there, so private data is missing"
+            )),
+            Coverage::Full | Coverage::Selected => {}
+        }
+    }
     Ok(out)
+}
+
+/// `owner, name` pairs as requests: each about one owner, because an App has one token per owner,
+/// and about [`PAGE`] repositories at most.
+fn batches<'a, 'b>(names: &'a mut [(&'b str, &'b str)]) -> Vec<&'a [(&'b str, &'b str)]> {
+    names.sort_by_key(|(owner, _)| owner.to_ascii_lowercase());
+    names
+        .chunk_by(|a, b| a.0.eq_ignore_ascii_case(b.0))
+        .flat_map(|of_owner| of_owner.chunks(PAGE))
+        .collect()
 }
 
 fn whole_owner(client: &Client, owner: &str, out: &mut Overview) -> Result<()> {
@@ -219,7 +251,7 @@ fn whole_owner(client: &Client, owner: &str, out: &mut Overview) -> Result<()> {
     let mut withheld = 0;
     loop {
         let variables = json!({"owner": owner, "first": PAGE, "after": after});
-        let page = query::<OwnerData>(client, OWNER, variables, out)?
+        let page = query::<OwnerData>(client, owner, OWNER, variables, out)?
             .repository_owner
             .ok_or_else(|| anyhow!("no user or organisation {owner}, or no access to it"))?
             .repositories;
@@ -242,7 +274,7 @@ fn whole_owner(client: &Client, owner: &str, out: &mut Overview) -> Result<()> {
     Ok(())
 }
 
-/// Repositories by name in one request, each under its own alias.
+/// Repositories of one owner by name in one request, each under its own alias.
 fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Result<()> {
     let mut parameters = Vec::new();
     let mut fields = String::new();
@@ -254,7 +286,8 @@ fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Resul
         variables.insert(format!("n{i}"), json!(name));
     }
     let text = format!("query({}) {{\n{fields}}}", parameters.join(", "));
-    let mut found: HashMap<String, Option<Repo>> = query(client, &text, variables.into(), out)?;
+    let mut found: HashMap<String, Option<Repo>> =
+        query(client, names[0].0, &text, variables.into(), out)?;
     for (i, (owner, name)) in names.iter().enumerate() {
         match found.remove(&format!("r{i}")).flatten() {
             Some(repo) => add(out, repo),
@@ -277,12 +310,13 @@ fn by_name(client: &Client, names: &[(&str, &str)], out: &mut Overview) -> Resul
 /// Run a query. Errors next to data are partial answers and become warnings.
 fn query<T: DeserializeOwned>(
     client: &Client,
+    owner: &str,
     query: &str,
     variables: serde_json::Value,
     out: &mut Overview,
 ) -> Result<T> {
     let body = json!({"query": format!("{query}{FIELDS}"), "variables": variables});
-    let mut res = client.graphql(&body)?;
+    let mut res = client.graphql(owner, &body)?;
     let reset = rate_limit_reset(&res, Timestamp::now()).flatten();
     let answer: Answer<T> = decode("POST graphql", &mut res)?;
     if answer
@@ -389,4 +423,25 @@ fn checks(rollup: Option<Rollup>) -> Option<Checks> {
         "FAILURE" | "ERROR" => Checks::Failing,
         _ => Checks::Pending,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_hold_ten_repositories_of_one_owner() {
+        let ids: Vec<String> = (0..12).map(|i| format!("r{i}")).collect();
+        let mut names: Vec<(&str, &str)> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (["Octo-Org", "octo-org"][i % 2], name.as_str()))
+            .collect();
+        names.insert(5, ("alice", "app"));
+        let got = batches(&mut names);
+        assert_eq!(got.iter().map(|b| b.len()).collect::<Vec<_>>(), [1, 10, 2]);
+        assert_eq!(got[0], [("alice", "app")]);
+        assert_eq!(got[2], [("Octo-Org", "r10"), ("octo-org", "r11")]);
+        assert!(batches(&mut []).is_empty());
+    }
 }
