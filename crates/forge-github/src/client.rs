@@ -143,7 +143,7 @@ impl Client {
         let found = self
             .installations(app, &mut state)?
             .iter()
-            .find(|i| i.account.login.eq_ignore_ascii_case(owner));
+            .find(|i| i.is_of(owner));
         Ok(match found {
             Some(i) if i.repository_selection == "all" => Coverage::Full,
             Some(_) => Coverage::Selected,
@@ -165,7 +165,7 @@ impl Client {
         // Any installation can read what is public elsewhere.
         let id = all
             .iter()
-            .find(|i| i.account.login.eq_ignore_ascii_case(owner))
+            .find(|i| i.is_of(owner))
             .or(all.first())
             .ok_or(ForgeError::NotInstalled)?
             .id;
@@ -182,7 +182,7 @@ impl Client {
         Ok(token)
     }
 
-    /// The App's active installations, asked for once.
+    /// The App's active installations on accounts that can own repositories, asked for once.
     fn installations<'a>(
         &self,
         app: &App,
@@ -195,7 +195,7 @@ impl Client {
             let req = headers(self.agent.get(self.url(path)), &jwt, JSON);
             let res = required(&what, check(&what, req.call())?)?;
             let mut all: Vec<Installation> = self.follow(path, &jwt, res)?;
-            all.retain(|i| i.suspended_at.is_none());
+            all.retain(|i| i.suspended_at.is_none() && i.owner().is_some());
             state.known = Some(all);
         }
         Ok(state.known.as_deref().unwrap_or_default())

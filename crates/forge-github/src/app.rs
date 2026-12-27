@@ -23,17 +23,27 @@ pub(crate) struct App {
 #[derive(Deserialize)]
 pub(crate) struct Installation {
     pub(crate) id: u64,
-    pub(crate) account: Account,
+    account: Option<Account>,
     /// `all`, or `selected` when the account picked single repositories.
     pub(crate) repository_selection: String,
     pub(crate) suspended_at: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Account {
+struct Account {
     /// Absent for an enterprise, which owns no repositories.
-    #[serde(default)]
-    pub(crate) login: String,
+    login: Option<String>,
+}
+
+impl Installation {
+    /// Login of the account, unless GitHub names none.
+    pub(crate) fn owner(&self) -> Option<&str> {
+        self.account.as_ref()?.login.as_deref()
+    }
+
+    pub(crate) fn is_of(&self, owner: &str) -> bool {
+        self.owner().is_some_and(|o| o.eq_ignore_ascii_case(owner))
+    }
 }
 
 #[derive(Deserialize)]

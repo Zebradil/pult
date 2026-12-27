@@ -10,10 +10,12 @@ use pult_core::forge::{Forge, ForgeError};
 use pult_forge_github::GitHub;
 
 const INSTALLED: &str = r#"[
+    {"id": 9, "account": null, "repository_selection": "all", "suspended_at": null},
     {"id": 1, "account": {"login": "alice"}, "repository_selection": "all", "suspended_at": null},
     {"id": 2, "account": {"login": "Octo-Org"}, "repository_selection": "selected", "suspended_at": null},
     {"id": 3, "account": {"login": "gone"}, "repository_selection": "all", "suspended_at": "2026-12-01T00:00:00Z"},
-    {"id": 4, "account": {"slug": "some-enterprise"}, "repository_selection": "all"}]"#;
+    {"id": 4, "account": {"slug": "some-enterprise"}, "repository_selection": "all",
+     "suspended_at": null}]"#;
 
 fn github(server: &MockServer) -> GitHub {
     let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
