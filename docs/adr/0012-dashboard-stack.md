@@ -22,7 +22,8 @@ within 60 s for that many. ADR 0008 keeps pult blocking and names `pult serve` a
 
 - The page is up to one refresh interval old and says how old it is.
 - A row is stored as JSON. A field added later needs a serde default or a migration that empties the table.
-- Actions on the page (approve, merge) need access control and cross-site request protection first.
+- Actions on the page (approve, merge) need access control and cross-site request protection first:
+  [ADR 0015](0015-merging-from-the-dashboard.md).
 - A GitHub fine-grained personal access token
   [cannot call the Checks API](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations)
   and covers one owner only, so the dashboard needs a classic token or a GitHub App.

@@ -1504,7 +1504,9 @@ name = "pult-cli"
 version = "0.1.5"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "axum",
+ "base64 0.22.1",
  "clap",
  "form_urlencoded",
  "httpmock",
