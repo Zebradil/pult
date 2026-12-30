@@ -142,7 +142,7 @@ pub(crate) fn approve_and_merge(
     };
     merge()
         .or_else(again)
-        .map_err(|e| context(e, "approved, but not merged"))
+        .map_err(|e| context(e, "approved, but the merge is not confirmed"))
 }
 
 fn target(client: &Client, repo: &RepoName, number: u64) -> Result<Target> {

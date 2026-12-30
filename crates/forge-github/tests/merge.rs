@@ -116,7 +116,7 @@ fn tries_a_refused_merge_twice_unless_it_worked_after_all() {
             true => got.unwrap(),
             false => {
                 let e = format!("{:#}", anyhow::Error::from(got.unwrap_err()));
-                assert!(e.contains("approved, but not merged"), "{e}");
+                assert!(e.contains("the merge is not confirmed"), "{e}");
                 assert!(e.contains("Not today"), "{e}");
             }
         }
