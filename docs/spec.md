@@ -101,7 +101,8 @@ scope = ["alice/*", "octo-org/*"]
   Pull requests.
 - `write_app`, next to `token` or `app`, names a second App in the same form. Only `pult serve --user-header` uses it, to
   merge (§13.5). It needs Checks, Commit statuses and Metadata, read-only, and Contents, Pull requests and Workflows, read
-  and write. Without Workflows, GitHub should refuse to merge updates of GitHub Actions (not verified).
+  and write. Without Workflows, GitHub should refuse to merge updates of GitHub Actions (not verified). It must not be an
+  App that opens the pull requests, such as the one of `pult deps --apply`: GitHub lets no author approve their own.
 - `pult deps` needs Contents and Metadata, read-only. `pult deps --apply` needs Contents, Pull requests and Workflows, read
   and write. Give it an App of its own, so that the dashboard's key can write nothing.
 - An App has no inbox and no user, so `sync` and `owners generate` need a connection with a token. They fail with an error
