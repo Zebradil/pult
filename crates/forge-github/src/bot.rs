@@ -66,8 +66,8 @@ const UPDATE_REFS: &str = "mutation($id: ID!, $refs: [RefUpdate!]!) {
 const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
 #[derive(Deserialize)]
-struct Found<T> {
-    repository: Option<T>,
+pub(crate) struct Found<T> {
+    pub(crate) repository: Option<T>,
 }
 
 #[derive(Deserialize)]
@@ -145,7 +145,7 @@ fn base(repo: &RepoName) -> String {
 }
 
 /// A GraphQL answer about `repo`, without any error.
-fn ask<T: DeserializeOwned>(
+pub(crate) fn ask<T: DeserializeOwned>(
     client: &Client,
     repo: &RepoName,
     query: &str,

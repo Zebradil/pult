@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use axum::http::HeaderName;
 use pult_core::adoption::{self, Library};
 use pult_core::config::{self, Config};
 use pult_core::dashboard::{self, Settings};
@@ -23,6 +24,10 @@ pub struct Args {
     /// Minutes between two refreshes
     #[arg(long, value_name = "N", default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..))]
     pub refresh_minutes: u64,
+    /// Let whoever this request header names merge bot pull requests with the connections'
+    /// `write_app`. pult trusts the header, so only a proxy that sets it may reach the address
+    #[arg(long, value_name = "HEADER")]
+    pub user_header: Option<HeaderName>,
 }
 
 pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
@@ -31,6 +36,16 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     let config = Config::load(&config_dir)?;
     if config.connections.values().all(|c| c.scope.is_empty()) {
         bail!("pult.toml: no connection has a `scope`, so there are no repositories to show");
+    }
+    let writable = config.connections.values().any(|c| c.write_app.is_some());
+    match (&args.user_header, writable) {
+        (Some(_), false) => {
+            bail!("--user-header: no connection in pult.toml has a `write_app` to merge with")
+        }
+        (None, true) => {
+            eprintln!("read-only: `write_app` is not used without --user-header");
+        }
+        _ => {}
     }
     let libraries = match config_dir.join("adoption.toml").exists() {
         true => adoption::load(&config_dir)?,
@@ -41,7 +56,8 @@ pub fn run(global: &Global, args: &Args) -> Result<ExitCode> {
     Store::open(&state_dir)?;
 
     let state = web::State {
-        connections: config.connections.keys().cloned().collect(),
+        config: config.clone(),
+        user_header: args.user_header.clone(),
         settings,
         state_dir: state_dir.clone(),
     };

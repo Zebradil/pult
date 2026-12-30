@@ -17,7 +17,17 @@ use crate::client::{Client, decode, rate_limit_reset};
 /// GitHub ends a GraphQL query after 10 s; 20 repositories took 8 s.
 const PAGE: usize = 10;
 
-const FIELDS: &str = "
+/// What [`Pull`] reads; [`crate::merge`] asks for the same.
+macro_rules! pull_fields {
+    () => {
+        "number title url isDraft headRefName headRefOid isCrossRepository
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
+    };
+}
+pub(crate) use pull_fields;
+
+const FIELDS: &str = concat!(
+    "
 fragment repo on Repository {
   nameWithOwner url isPrivate
   latestRelease { tagName }
@@ -28,14 +38,16 @@ fragment repo on Repository {
   pullRequests(states: OPEN, first: 50, orderBy: {field: UPDATED_AT, direction: DESC}) {
     totalCount
     nodes {
-      number title url isDraft headRefName isCrossRepository
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      ",
+    pull_fields!(),
+    "
     }
   }
   object(expression: \"HEAD:.github/workflows\") { ... on Tree {
     entries { name type object { ... on Blob { text isTruncated } } }
   } }
-}";
+}"
+);
 
 const OWNER: &str = "query($owner: String!, $first: Int!, $after: String) {
   repositoryOwner(login: $owner) {
@@ -161,12 +173,13 @@ struct Pulls {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Pull {
+pub(crate) struct Pull {
     number: u64,
     title: String,
     url: String,
     is_draft: bool,
     head_ref_name: String,
+    head_ref_oid: String,
     is_cross_repository: bool,
     commits: Commits,
 }
@@ -414,7 +427,7 @@ fn by_bot(commit: &Past) -> bool {
         .is_some_and(|n| n.ends_with("[bot]"))
 }
 
-fn pull(p: Pull) -> PullOverview {
+pub(crate) fn pull(p: Pull) -> PullOverview {
     let head = p.commits.nodes.into_iter().flatten().next();
     PullOverview {
         number: p.number,
@@ -424,6 +437,7 @@ fn pull(p: Pull) -> PullOverview {
         fork: p.is_cross_repository,
         draft: p.is_draft,
         checks: head.and_then(|h| checks(h.commit.status_check_rollup)),
+        head: p.head_ref_oid,
     }
 }
 

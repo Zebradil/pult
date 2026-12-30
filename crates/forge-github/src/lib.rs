@@ -4,6 +4,7 @@ mod adoption;
 mod app;
 mod bot;
 mod client;
+mod merge;
 mod notifications;
 mod overview;
 mod pulls;
@@ -12,8 +13,8 @@ mod runs;
 
 use pult_core::domain::{Permission, PullFacts, RepoName, Team, Thread, ThreadId, WorkflowRun};
 use pult_core::forge::{
-    BranchHead, BranchWrite, Forge, OpenPull, Overview, Poll, PollCursor, Release, Repository,
-    Result, Snapshot,
+    BranchHead, BranchWrite, Forge, MergeState, OpenPull, Overview, Poll, PollCursor, Release,
+    Repository, Result, Snapshot,
 };
 
 use crate::app::App;
@@ -151,6 +152,14 @@ impl Forge for GitHub {
 
     fn edit_pull(&self, repo: &RepoName, number: u64, title: &str, body: &str) -> Result<()> {
         bot::edit_pull(&self.client, repo, number, title, body)
+    }
+
+    fn merge_state(&self, repo: &RepoName, number: u64) -> Result<Option<MergeState>> {
+        merge::merge_state(&self.client, repo, number)
+    }
+
+    fn approve_and_merge(&self, repo: &RepoName, number: u64, commit: &str) -> Result<()> {
+        merge::approve_and_merge(&self.client, repo, number, commit)
     }
 
     fn overview(&self, scope: &[String]) -> Result<Overview> {

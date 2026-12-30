@@ -187,6 +187,22 @@ pub struct PullOverview {
     pub draft: bool,
     /// Checks of the head commit; `None` when it has none.
     pub checks: Option<Checks>,
+    /// SHA of the head commit; empty in a row stored before pult read it.
+    #[serde(default)]
+    pub head: String,
+}
+
+/// A pull request as it is right before a merge (spec §13.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeState {
+    /// The facts the dashboard shows.
+    pub pull: PullOverview,
+    /// Neither merged nor closed.
+    pub open: bool,
+    /// A bot opened it.
+    pub by_bot: bool,
+    /// It has a conflict with its base; `None` while the forge is still working that out.
+    pub conflict: Option<bool>,
 }
 
 /// One repository with everything the dashboard derives its row from (spec §13.1).
@@ -347,6 +363,17 @@ pub trait Forge: Send + Sync {
 
     /// Replace title and description.
     fn edit_pull(&self, _repo: &RepoName, _number: u64, _title: &str, _body: &str) -> Result<()> {
+        Err(not_supported())
+    }
+
+    /// What decides whether pull request `number` may be merged.
+    fn merge_state(&self, _repo: &RepoName, _number: u64) -> Result<Option<MergeState>> {
+        Err(not_supported())
+    }
+
+    /// Approve pull request `number` and merge it. Fails, with nothing merged, when its head is not
+    /// `commit` at that moment. The approval stays when only the merge fails.
+    fn approve_and_merge(&self, _repo: &RepoName, _number: u64, _commit: &str) -> Result<()> {
         Err(not_supported())
     }
 

@@ -80,6 +80,8 @@ pub struct Connection {
     pub token: Option<SecretRef>,
     /// A GitHub App, in place of a token.
     pub app: Option<App>,
+    /// A second GitHub App, which `pult serve` merges with. The identity above stays read-only.
+    pub write_app: Option<App>,
     /// `owner/*` and `owner/repo` patterns for `owners generate` and `adoption`.
     #[serde(default)]
     pub scope: Vec<String>,
@@ -260,6 +262,12 @@ mod tests {
             let msg = format!("{:#}", parse(bad).unwrap_err());
             assert!(msg.contains("connections.gh: needs exactly one"), "{msg}");
         }
+        let both = parse(&format!("{app}write_{app}")).unwrap();
+        assert!(
+            both.connections[&ConnectionId("gh".into())]
+                .write_app
+                .is_some()
+        );
         let pasted = parse("app = { id = \"1\", private_key = \"s3cret\" }\n").unwrap_err();
         assert!(!format!("{pasted:#}").contains("s3cret"), "{pasted:#}");
     }

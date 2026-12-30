@@ -5,7 +5,8 @@ use maud::{DOCTYPE, Markup, html};
 use pult_core::dashboard::{Group, LibraryUse, PullKind, Row, Settings, group};
 use pult_core::domain::ConnectionId;
 use pult_core::forge::{Checks, PullOverview};
-use pult_core::store::Refresh;
+use pult_core::merge::{self, Shown};
+use pult_core::store::{MergeRow, Refresh};
 
 use crate::term;
 
@@ -14,22 +15,58 @@ pub struct Section {
     pub connection: ConnectionId,
     pub refresh: Refresh,
     pub rows: Vec<Row>,
+    /// The viewer may merge its bot pull requests (spec §13.5).
+    pub merges: bool,
 }
 
+/// A row and what the page needs of its section.
+type Entry<'a> = (&'a Section, &'a Row);
+
 pub fn page(sections: &[Section], settings: &Settings, now: Timestamp) -> Markup {
-    let mut groups: [(Group, &str, Vec<&Row>); 3] = [
+    let mut groups: [(Group, &str, Vec<Entry>); 3] = [
         (Group::NeedsYou, "Needs you", Vec::new()),
         (Group::Active, "Active", Vec::new()),
         (Group::Quiet, "Quiet", Vec::new()),
     ];
-    for row in sections.iter().flat_map(|s| &s.rows) {
+    for (section, row) in sections
+        .iter()
+        .flat_map(|s| s.rows.iter().map(move |r| (s, r)))
+    {
         let g = group(row, settings, now);
-        groups[g as usize].2.push(row);
+        groups[g as usize].2.push((section, row));
     }
     // Broken default branches first; the store sorts the rest by name.
     groups[0]
         .2
-        .sort_by_key(|r| r.checks != Some(Checks::Failing));
+        .sort_by_key(|(_, r)| r.checks != Some(Checks::Failing));
+    let list = html! {
+        @for (g, title, rows) in &groups {
+            details open[*g != Group::Quiet] {
+                summary { h2 { (title) " " span.count { (rows.len()) } } }
+                @if rows.is_empty() { p.none { "None." } } @else { (table(rows, now)) }
+            }
+        }
+    };
+    let body = html! {
+        header {
+            h1 { "Repositories" }
+            input #filter type="search" placeholder="Filter by name or title"
+                aria-label="Filter repositories" hidden;
+        }
+        @for s in sections { (status(s, now)) }
+        @if sections.iter().any(|s| s.merges) {
+            // Only leads to the confirmation, so it needs no protection of its own.
+            form method="get" action="/merge" {
+                main { (list) }
+                p.actions { button { "Merge selected…" } }
+            }
+        } @else { main { (list) } }
+        script src="/filter.js" defer {}
+    };
+    document("pult: repositories", &body)
+}
+
+fn document(title: &str, body: &Markup) -> Markup {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -37,28 +74,61 @@ pub fn page(sections: &[Section], settings: &Settings, now: Timestamp) -> Markup
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="robots" content="noindex, nofollow";
-                title { "pult: repositories" }
+                title { (title) }
                 link rel="stylesheet" href="/style.css";
-                script src="/filter.js" defer {}
             }
-            body {
-                header {
-                    h1 { "Repositories" }
-                    input #filter type="search" placeholder="Filter by name or title"
-                        aria-label="Filter repositories" hidden;
-                }
-                @for s in sections { (status(s, now)) }
-                main {
-                    @for (g, title, rows) in &groups {
-                        details open[*g != Group::Quiet] {
-                            summary { h2 { (title) " " span.count { (rows.len()) } } }
-                            @if rows.is_empty() { p.none { "None." } } @else { (table(rows, now)) }
+            body { (body) }
+        }
+    }
+}
+
+/// What the user selected: the pull requests still offered, and those that are not any more.
+pub fn confirm(offered: &[(Shown, PullOverview)], gone: &[Shown]) -> Markup {
+    let body = html! {
+        h1 { "Merge pull requests" }
+        @for s in gone {
+            p.status.warn {
+                (s.repo.0) "#" (s.number) " changed since the page was loaded, so it is left out."
+            }
+        }
+        @if offered.is_empty() { p { "Nothing to merge." } } @else {
+            form method="post" action="/merge" {
+                ul {
+                    @for (s, p) in offered {
+                        li {
+                            input type="hidden" name="pull" value=(s);
+                            (link(&p.url, &format!("{}#{}", s.repo.0, s.number))) " " (p.title) " "
+                            span.tag { "commit " (s.commit.get(..7).unwrap_or(&s.commit)) }
+                            @if PullKind::of(p) == PullKind::Release {
+                                " " span.warn { "publishes a release" }
+                            }
                         }
                     }
                 }
+                p { button { "Approve and merge " (offered.len()) } }
             }
         }
-    }
+        p { a href="/" { "Back" } }
+    };
+    document("pult: merge", &body)
+}
+
+/// How each merge went.
+pub fn merged(rows: &[MergeRow]) -> Markup {
+    let body = html! {
+        h1 { "Merge pull requests" }
+        ul {
+            @for r in rows {
+                li {
+                    (r.repo.0) "#" (r.number) " " (r.title) ": "
+                    @if r.result == "ok" { span.good { "merged" } }
+                    @else { span.bad { (term::clean(&r.result)) } }
+                }
+            }
+        }
+        p { a href="/" { "Back" } }
+    };
+    document("pult: merge", &body)
 }
 
 /// Age of a connection's rows, and whatever makes them incomplete.
@@ -76,19 +146,20 @@ fn status(s: &Section, now: Timestamp) -> Markup {
     }
 }
 
-fn table(rows: &[&Row], now: Timestamp) -> Markup {
+fn table(rows: &[Entry], now: Timestamp) -> Markup {
     html! {
         div.scroll { table {
             thead { tr {
                 th { "Repository" } th { "CI" } th { "Pull requests" } th { "Updates" }
                 th { "Release" } th { "Libraries" } th { "Last work" }
             } }
-            tbody { @for r in rows { (row(r, now)) } }
+            tbody { @for (s, r) in rows { (row(s, r, now)) } }
         } }
     }
 }
 
-fn row(r: &Row, now: Timestamp) -> Markup {
+fn row(s: &Section, r: &Row, now: Timestamp) -> Markup {
+    let pull = |p, title| pull(s, r, p, title);
     let of = |kind: PullKind| r.pulls.iter().filter(move |p| PullKind::of(p) == kind);
     html! {
         tr {
@@ -98,7 +169,7 @@ fn row(r: &Row, now: Timestamp) -> Markup {
             }
             td { (checks(r.checks)) }
             td { @for p in of(PullKind::Other) { (pull(p, true)) } }
-            td { (updates(&of(PullKind::Update).collect::<Vec<_>>())) }
+            td { (updates(s, r, &of(PullKind::Update).collect::<Vec<_>>())) }
             td {
                 @if let Some(t) = &r.latest_release { (t) }
                 @for p in of(PullKind::Release) { (pull(p, false)) }
@@ -118,9 +189,20 @@ fn last_work(r: &Row, now: Timestamp) -> String {
     }
 }
 
-fn pull(p: &PullOverview, title: bool) -> Markup {
+fn pull(s: &Section, r: &Row, p: &PullOverview, title: bool) -> Markup {
     html! {
         div.pull {
+            @if s.merges && merge::offered(p) {
+                @let shown = Shown {
+                    connection: s.connection.clone(),
+                    repo: r.name.clone(),
+                    number: p.number,
+                    commit: p.head.clone(),
+                };
+                input type="checkbox" name="pull" value=(shown)
+                    aria-label=(format!("Select {}#{}", r.name.0, p.number));
+                " "
+            }
             (checks(p.checks)) " " (link(&p.url, &format!("#{}", p.number)))
             @if title { " " (p.title) }
             @if p.draft { " " span.tag { "draft" } }
@@ -129,7 +211,7 @@ fn pull(p: &PullOverview, title: bool) -> Markup {
 }
 
 /// Bot updates, counted by outcome; the numbers unfold.
-fn updates(pulls: &[&PullOverview]) -> Markup {
+fn updates(s: &Section, r: &Row, pulls: &[&PullOverview]) -> Markup {
     let states = [
         Some(Checks::Failing),
         Some(Checks::Passing),
@@ -139,13 +221,13 @@ fn updates(pulls: &[&PullOverview]) -> Markup {
     let counts = states.map(|c| (pulls.iter().filter(|p| p.checks == c).count(), look(c)));
     html! {
         @if !pulls.is_empty() {
-            details.updates {
+            details.updates open[s.merges && pulls.iter().any(|p| merge::offered(p))] {
                 summary {
                     @for (n, look) in counts.iter().filter(|(n, _)| *n > 0) {
                         span class=(look.class) { (n) " " (look.label) } " "
                     }
                 }
-                @for p in pulls { (pull(p, true)) }
+                @for p in pulls { (pull(s, r, p, true)) }
             }
         }
     }
@@ -216,6 +298,7 @@ mod tests {
                 fork: false,
                 draft: false,
                 checks: None,
+                head: "c1".into(),
             }],
             libraries: Vec::new(),
         }
@@ -226,6 +309,7 @@ mod tests {
             connection: ConnectionId("gh".into()),
             refresh,
             rows,
+            merges: false,
         };
         let now = "2026-12-27T00:00:00Z".parse().unwrap();
         page(&[section], &Settings::default(), now).into_string()
@@ -241,6 +325,41 @@ mod tests {
         assert!(!html.contains("<script>x"));
         assert!(!html.contains("javascript:"));
         assert!(html.contains("not refreshed yet"));
+    }
+
+    #[test]
+    fn only_who_may_merge_gets_checkboxes_and_only_for_green_bot_updates() {
+        let green = PullOverview {
+            branch: "renovate/x".into(),
+            checks: Some(Checks::Passing),
+            ..row("example/app", "t").pulls.remove(0)
+        };
+        let red = PullOverview {
+            number: 8,
+            checks: Some(Checks::Failing),
+            ..green.clone()
+        };
+        let mut section = Section {
+            connection: ConnectionId("gh".into()),
+            refresh: Refresh::default(),
+            rows: vec![Row {
+                pulls: vec![green, red],
+                ..row("example/app", "t")
+            }],
+            merges: true,
+        };
+        let now = "2026-12-27T00:00:00Z".parse().unwrap();
+        let render =
+            |s: &Section| page(std::slice::from_ref(s), &Settings::default(), now).into_string();
+        let html = render(&section);
+        assert_eq!(html.matches("type=\"checkbox\"").count(), 1, "{html}");
+        assert!(html.contains("value=\"gh/example/app/7/c1\""), "{html}");
+        section.merges = false;
+        let html = render(&section);
+        assert!(
+            !html.contains("checkbox") && !html.contains("<form"),
+            "{html}"
+        );
     }
 
     #[test]
