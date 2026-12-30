@@ -74,49 +74,42 @@ pub fn find(store: &Store, shown: &Shown) -> Result<Option<PullOverview>> {
         .find(|p| p.number == shown.number && p.head == shown.commit && offered(p)))
 }
 
-/// Merge what `user` confirmed, one after another, and record each attempt. `forges` hands out the
-/// identities that may write. The rows say how each went; an error is the store's.
-pub fn merge(
-    store: &Store,
-    forges: &dyn ForgeProvider,
-    confirmed: &[Shown],
-    user: &str,
-) -> Result<Vec<MergeRow>> {
-    let mut done = Vec::new();
-    for shown in confirmed {
-        let known = find(store, shown)?;
-        let result = match known {
-            Some(_) => merge_one(forges, shown),
-            None => Err(anyhow::anyhow!(
+/// Merge what `user` confirmed and record the attempt. `forges` hands out the identities that may
+/// write. The row says how it went, whatever failed: a merge cannot be taken back, so an error of the
+/// store must not hide it.
+pub fn merge(store: &Store, forges: &dyn ForgeProvider, shown: &Shown, user: &str) -> MergeRow {
+    let (title, result) = match find(store, shown) {
+        Ok(Some(pull)) => (pull.title, merge_one(forges, shown)),
+        Ok(None) => (
+            String::new(),
+            Err(anyhow::anyhow!(
                 "it changed since the page was loaded; look at it again"
             )),
-        };
-        let row = MergeRow {
-            at: Timestamp::now(),
-            connection: shown.connection.clone(),
-            repo: shown.repo.clone(),
-            number: shown.number,
-            title: known.map(|p| p.title).unwrap_or_default(),
-            head: shown.commit.clone(),
-            user: user.to_owned(),
-            result: match &result {
-                Ok(()) => "ok".to_owned(),
-                Err(e) => format!("{e:#}"),
-            },
-        };
-        // A merge cannot be taken back, so a store that fails now must not hide it or stop the rest.
-        let mut row = row;
-        if let Err(e) = store.record_merge(&row) {
-            row.result += &format!("; recording it failed: {e:#}");
-        }
-        if result.is_ok()
-            && let Err(e) = store.remove_pull(&shown.connection, &shown.repo, shown.number)
-        {
-            row.result += &format!("; the page shows it until the next refresh: {e:#}");
-        }
-        done.push(row);
+        ),
+        Err(e) => (String::new(), Err(e)),
+    };
+    let mut row = MergeRow {
+        at: Timestamp::now(),
+        connection: shown.connection.clone(),
+        repo: shown.repo.clone(),
+        number: shown.number,
+        title,
+        head: shown.commit.clone(),
+        user: user.to_owned(),
+        result: match &result {
+            Ok(()) => "ok".to_owned(),
+            Err(e) => format!("{e:#}"),
+        },
+    };
+    if let Err(e) = store.record_merge(&row) {
+        row.result += &format!("; recording it failed: {e:#}");
     }
-    Ok(done)
+    if result.is_ok()
+        && let Err(e) = store.remove_pull(&shown.connection, &shown.repo, shown.number)
+    {
+        row.result += &format!("; the page shows it until the next refresh: {e:#}");
+    }
+    row
 }
 
 /// The stored row can be a refresh old, so the forge is asked again before anything is written.
@@ -244,13 +237,13 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_is_recorded_and_does_not_stop_the_rest() {
+    fn records_each_attempt_and_drops_what_was_merged() {
         let (store, forge) = setup();
         forge.fail(
             Call::ApproveAndMerge(repo(), 1, "c1".into()),
             ForgeError::Other(anyhow::anyhow!("blocked")),
         );
-        let rows = merge(&store, &forge, &[shown(1), shown(2)], "alice").unwrap();
+        let rows = [1, 2].map(|n| merge(&store, &forge, &shown(n), "alice"));
         let results: Vec<_> = rows.iter().map(|r| r.result.as_str()).collect();
         assert_eq!(results, ["blocked", "ok"]);
         assert_eq!(store.merges(None).unwrap(), rows);
@@ -269,6 +262,28 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_store_is_a_failed_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        rusqlite::Connection::open(dir.path().join("pult.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO repositories (connection, name, data) VALUES ('gh', 'example/app', '{')",
+                [],
+            )
+            .unwrap();
+        let forge = FakeForge::default();
+        let row = merge(&store, &forge, &shown(1), "alice");
+        assert!(
+            row.result.contains("reading repositories"),
+            "{}",
+            row.result
+        );
+        assert_eq!(store.merges(None).unwrap(), [row]);
+        assert_eq!(forge.calls(), []);
+    }
+
+    #[test]
     fn merges_nothing_the_page_does_not_offer() {
         let (store, forge) = setup();
         let unknown = [
@@ -278,7 +293,8 @@ mod tests {
             "other/example/app/1/c1",
         ]
         .map(|s| s.parse().unwrap());
-        for row in merge(&store, &forge, &unknown, "alice").unwrap() {
+        for shown in unknown {
+            let row = merge(&store, &forge, &shown, "alice");
             assert!(row.result.contains("changed since"), "{}", row.result);
         }
         assert_eq!(forge.calls(), [], "the forge is not even asked");
@@ -298,13 +314,13 @@ mod tests {
         for (change, why) in cases {
             let (store, mut forge) = setup();
             change(forge.merge_states.get_mut(&(repo(), 1)).unwrap());
-            let rows = merge(&store, &forge, &[shown(1)], "alice").unwrap();
-            assert!(rows[0].result.contains(why), "{}", rows[0].result);
+            let row = merge(&store, &forge, &shown(1), "alice");
+            assert!(row.result.contains(why), "{}", row.result);
             assert_eq!(merged(&forge), [0; 0], "{why}");
         }
         let (store, mut forge) = setup();
         forge.merge_states.get_mut(&(repo(), 1)).unwrap().conflict = None;
-        merge(&store, &forge, &[shown(1)], "alice").unwrap();
+        merge(&store, &forge, &shown(1), "alice");
         assert_eq!(merged(&forge), [1], "GitHub refuses a conflict itself");
     }
 }

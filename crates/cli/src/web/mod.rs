@@ -92,12 +92,15 @@ async fn merge(Extract(state): Extract<Arc<State>>, headers: HeaderMap, body: St
     page(move || {
         let store = Store::open(&state.state_dir)?;
         let forges = Forges::for_writes(&state.config);
-        let rows = merge::merge(&store, &forges, &confirmed, &user)?;
-        for r in &rows {
-            // The store may be as short-lived as the container; the log is collected.
+        let mut rows = Vec::new();
+        for shown in &confirmed {
+            let r = merge::merge(&store, &forges, shown, &user);
+            // The store may be as short-lived as the container; the log is collected. Written after
+            // each merge, so a process killed halfway leaves a trace of the ones before.
             let (repo, number, head) = (&r.repo.0, r.number, &r.head);
             let line = format!("merge {repo}#{number} at {head} by {user}: {}", r.result);
             eprintln!("{}", term::clean(&line));
+            rows.push(r);
         }
         Ok(page::merged(&rows))
     })
