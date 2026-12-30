@@ -217,6 +217,11 @@ fn merges_what_the_user_confirmed() {
     let form = format!("pull={}", shown.replace('/', "%2F"));
     let confirm = send(address, "GET", &format!("/merge?{form}"), user, "");
     assert!(confirm.contains("Approve and merge 1"), "{confirm}");
+    // With `no-referrer` the form would send `Origin: null`.
+    assert!(
+        confirm.contains("referrer-policy: same-origin"),
+        "{confirm}"
+    );
 
     let own = "Sec-Fetch-Site: same-origin\r\n";
     for headers in [

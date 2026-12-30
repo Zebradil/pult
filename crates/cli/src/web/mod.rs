@@ -152,7 +152,8 @@ async fn page(make: impl FnOnce() -> Result<Markup> + Send + 'static) -> Respons
                      base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
                 ),
                 (header::CACHE_CONTROL, "no-store"),
-                (header::REFERRER_POLICY, "no-referrer"),
+                // `no-referrer` would make browsers send `Origin: null`, which `same_origin` refuses.
+                (header::REFERRER_POLICY, "same-origin"),
             ],
             Html(html.into_string()),
         )
