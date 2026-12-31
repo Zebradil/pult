@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/Zebradil/pult/compare/v0.1.5...v0.1.6) (2026-12-31)
+
+
+### Features
+
+* **serve:** merge green bot pull requests from the dashboard ([#40](https://github.com/Zebradil/pult/issues/40)) ([c2df1a0](https://github.com/Zebradil/pult/commit/c2df1a06c6b3f154db711dff7f65b90392a8da0a))
+
 ## [0.1.5](https://github.com/Zebradil/pult/compare/v0.1.4...v0.1.5) (2026-12-27)
 
 
