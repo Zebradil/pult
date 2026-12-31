@@ -151,10 +151,7 @@ fn target(client: &Client, repo: &RepoName, number: u64) -> Result<Target> {
     Ok(found.repository.with_context(gone)?)
 }
 
-/// Keeps the kinds of errors callers act on.
+/// Gives up the kind of the error: what already happened to the pull request matters more.
 fn context(e: ForgeError, what: &'static str) -> ForgeError {
-    match e {
-        ForgeError::Other(e) => e.context(what).into(),
-        e => e,
-    }
+    anyhow::Error::from(e).context(what).into()
 }

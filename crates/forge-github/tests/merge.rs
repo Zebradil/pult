@@ -122,3 +122,25 @@ fn tries_a_refused_merge_twice_unless_it_worked_after_all() {
         }
     }
 }
+
+#[test]
+fn a_rate_limited_merge_still_says_that_the_approval_stays() {
+    let server = MockServer::start();
+    target(&server, true, false);
+    graphql(&server, "addPullRequestReview", APPROVAL, DONE);
+    let merge = server.mock(|when, then| {
+        when.method(POST)
+            .path("/graphql")
+            .body_includes("mergePullRequest");
+        then.status(403).header("retry-after", "60");
+    });
+    let e = github(&server)
+        .approve_and_merge(&app(), 7, "c1")
+        .unwrap_err();
+    let e = format!("{:#}", anyhow::Error::from(e));
+    assert!(
+        e.contains("approved, but") && e.contains("rate limit"),
+        "{e}"
+    );
+    merge.assert_calls(1);
+}
