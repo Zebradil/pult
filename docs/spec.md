@@ -18,12 +18,12 @@ user show up as **attention items** in `pult inbox`. `notify_command` pushes new
 - v1: `pult sync`, `pult triage`, `pult inbox`, `pult owners generate`, one GitHub connection in practice.
 - TUI: `pult tui`, an inbox view and a triage view over the same command/query API (§11).
 - v1.1: `pult adoption`, a read-only library adoption and release status view (§12).
-- Dashboard: `pult serve`, a read-only web page over all repositories (§13).
+- Dashboard: `pult serve`, a web page over all repositories (§13), read-only unless merging is set up (§13.5).
 - Dependency bot: `pult deps`, which plans, opens and updates pull requests for GitHub Actions (§14).
 
 ### 1.2 Out of scope
 
-Digest delivery, Slack, forge writes from the web page, launchd or home-manager wiring, the autopilot port, and
+Digest delivery, Slack, forge writes from the web page other than merges (§13.5), launchd or home-manager wiring, the autopilot port, and
 Forgejo or Codeberg adapters. The `Forge`, `Source` and `Sink` seams stay so they can plug in later
 ([architecture.md §3](architecture.md#3-seams)).
 
@@ -99,6 +99,10 @@ scope = ["alice/*", "octo-org/*"]
   the last one stay, and the dashboard names this reason.
 - `pult serve` needs these repository permissions, all read-only: Checks, Commit statuses, Contents, Metadata and
   Pull requests.
+- `write_app`, next to `token` or `app`, names a second App in the same form. Only `pult serve --user-header` uses it, to
+  merge (§13.5). It needs Checks, Commit statuses and Metadata, read-only, and Contents, Pull requests and Workflows, read
+  and write. Without Workflows, GitHub should refuse to merge updates of GitHub Actions (not verified). It must not be an
+  App that opens the pull requests, such as the one of `pult deps --apply`: GitHub lets no author approve their own.
 - `pult deps` needs Contents and Metadata, read-only. `pult deps --apply` needs Contents, Pull requests and Workflows, read
   and write. Give it an App of its own, so that the dashboard's key can write nothing.
 - An App has no inbox and no user, so `sync` and `owners generate` need a connection with a token. They fail with an error
@@ -115,7 +119,7 @@ A secret is an inline table with exactly one key. A plain string where a secret 
 | `{ file = "~/.config/pult/token" }` | The file's content, surrounding whitespace trimmed; `~/` expands to `$HOME`; empty is an error. |
 | `{ command = ["gh", "auth", "token", "--user", "alice"] }` | The command's stdout, trimmed. Run without a shell, 30 s timeout, which also covers reading its output: a background process the command leaves holding stdout open makes it an error. stderr is discarded, because it can hold the secret. An error names the program and its exit status, never its arguments or output. |
 
-A secret is resolved at most once per process (`pult serve`: per refresh) and only when a forge call needs it: `pult triage --json` and
+A secret is resolved at most once per process (`pult serve`: per refresh and per merge request) and only when a forge call needs it: `pult triage --json` and
 `pult inbox --json` never resolve one. Secret values never reach stdout, stderr, logs, the store or `--json`.
 Pinning the login in the `command` form matters: with two gh accounts, a switched active account would make pult
 read another inbox and see every thread as new.
@@ -362,6 +366,9 @@ Every forge write gets one append-only entry: time, connection, thread id, repos
 `pult audit` lists the entries in append order, even after the corresponding threads have been pruned.
 `--since <timestamp>` keeps entries at or after the given RFC 3339 timestamp. It reads the store without forge
 calls or config. `--json` prints the full entries (§10.3).
+
+Merges from the dashboard (§13.5) are not about a thread, so they have a log of their own: `pult audit --merges` lists
+time, connection, repository, number, title, commit, user and result. `--since` and `--json` work the same.
 
 ### 5.6 Re-proposal after rule changes
 
@@ -778,19 +785,21 @@ characters; changelogs keep their line breaks.
 
 ## 13 Repository dashboard
 
-`pult serve` serves one read-only web page that shows the state of every repository in the connections' `scope` and
-what needs the user. It writes nothing to a forge.
+`pult serve` serves one web page that shows the state of every repository in the connections' `scope` and what needs the
+user. It writes nothing to a forge, unless it is set up to merge (§13.5).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--listen <ADDR>` | `127.0.0.1:8080` | Address to listen on |
 | `--refresh-minutes <N>` | `10` | Minutes between two refreshes |
+| `--user-header <HEADER>` | none | Request header that names the logged-in user; turns on merging (§13.5) |
 
 There is no login. Whatever exposes the address beyond the machine must control access, because the page names private
 repositories.
 
 The image `ghcr.io/zebradil/pult` runs `pult serve` on port 8080 as user 65532, reads the config directory from `/config`
-and needs a writable `/state`. The store there is only the snapshot of §13.2, so it may be lost with the container.
+and needs a writable `/state`. The store there holds the snapshot of §13.2, which may be lost with the container, and the
+log of merges, which should not: with merging on, keep `/state` on a volume.
 
 ### 13.1 Data
 
@@ -841,6 +850,35 @@ Rows are in three groups; drafts never count as waiting:
 - **Quiet:** no recent commit by a human, and at most bot updates and releases wait. Folded.
 
 A text filter hides rows that do not contain the typed text. `GET /healthz` answers `ok` while the process serves.
+
+### 13.5 Merging
+
+The page can approve and merge bot pull requests. That takes two settings, and without either one the page is read-only:
+
+- a connection with a `write_app` (§2.2). The identity that reads never writes;
+- `--user-header`, the header in which a proxy names the user it logged in, such as Authelia's `Remote-User`.
+
+**pult trusts that header.** Whoever reaches the address without passing the proxy can send it and merge, so every route to
+the address must log in and set the header, or remove it. A request with the header missing, empty or sent twice sees the
+read-only page.
+
+A pull request can be selected when it is an update or a release (§13.4), not a draft, and its checks pass; no checks at all
+is not a pass. The selection leads to a page that lists it again with the commits, and only its button merges. That
+`POST` must come from pult's own page: `Sec-Fetch-Site: same-origin`, or an `Origin` that matches `Host` in a browser that
+does not send the former. Anything else gets 403.
+
+The pull requests are merged one after another. For each, pult:
+
+1. checks that the stored snapshot still offers it at the confirmed commit, so nothing outside the `scope` can be merged;
+2. asks GitHub again: it must be open, at that commit, opened by a bot, without a conflict, and still selectable;
+3. approves that commit as the `write_app`;
+4. merges by squash, or by rebase or a merge commit where the repository does not allow squash. GitHub refuses when the
+   head is no longer that commit. A refused merge is tried once more after 3 seconds, because GitHub may not count the
+   approval yet;
+5. records the attempt (§5.5), prints it to stderr and drops a merged pull request from the snapshot.
+
+Branch rules stay GitHub's to enforce, and its reason for a refusal shows on the page. pult never turns on auto-merge. When
+only the merge fails, the approval stays, and it outlives a later push unless the repository dismisses stale approvals.
 
 ## 14 Dependency updates
 

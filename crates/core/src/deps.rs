@@ -837,6 +837,7 @@ mod tests {
             api_url: "http://unused".into(),
             token: Some(SecretRef::Env("UNUSED".into())),
             app: None,
+            write_app: None,
             scope: scope.iter().map(|s| s.to_string()).collect(),
         };
         let config = Config {

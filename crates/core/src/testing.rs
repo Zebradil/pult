@@ -10,8 +10,8 @@ use crate::domain::{
     ConnectionId, Permission, PullFacts, RepoName, SubjectKind, Team, Thread, ThreadId, WorkflowRun,
 };
 use crate::forge::{
-    BranchHead, BranchWrite, Forge, ForgeError, OpenPull, Overview, Poll, PollCursor, Release,
-    RepoFile, Repository, Result, Snapshot,
+    BranchHead, BranchWrite, Forge, ForgeError, MergeState, OpenPull, Overview, Poll, PollCursor,
+    Release, RepoFile, Repository, Result, Snapshot,
 };
 
 /// One call to [`FakeForge`], with its arguments.
@@ -43,6 +43,8 @@ pub enum Call {
     BranchCommit(RepoName, String),
     OpenPulls(RepoName),
     Overview(Vec<String>),
+    MergeState(RepoName, u64),
+    ApproveAndMerge(RepoName, u64, String),
 }
 
 /// A pull request [`FakeForge`] was asked to open.
@@ -129,6 +131,8 @@ pub struct FakeForge {
     pub open_pulls: HashMap<RepoName, Vec<OpenPull>>,
     /// `overview`, by scope entry.
     pub overviews: HashMap<String, Overview>,
+    /// `merge_state`, by repository and number.
+    pub merge_states: HashMap<(RepoName, u64), MergeState>,
     /// The dependency bot's branches and pull requests.
     pub written: Mutex<Written>,
     polls: Mutex<VecDeque<Result<Poll>>>,
@@ -380,6 +384,19 @@ impl Forge for FakeForge {
             }
         }
         Ok(pulls)
+    }
+
+    fn merge_state(&self, repo: &RepoName, number: u64) -> Result<Option<MergeState>> {
+        self.record(Call::MergeState(repo.clone(), number))?;
+        Ok(self.merge_states.get(&(repo.clone(), number)).cloned())
+    }
+
+    fn approve_and_merge(&self, repo: &RepoName, number: u64, commit: &str) -> Result<()> {
+        self.record(Call::ApproveAndMerge(
+            repo.clone(),
+            number,
+            commit.to_owned(),
+        ))
     }
 
     fn overview(&self, scope: &[String]) -> Result<Overview> {

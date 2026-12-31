@@ -11,6 +11,7 @@ pub mod domain;
 pub mod filter;
 pub mod forge;
 pub mod generate;
+pub mod merge;
 pub mod owners;
 pub mod rules;
 pub mod secret;

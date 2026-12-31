@@ -20,6 +20,7 @@ milestone: [architecture.md §2](architecture.md#2-modules-and-ownership); how a
 | M9 | Repository dashboard: GraphQL overview, stored snapshot, `pult serve` with a read-only page | §13 | M8 | 5 | done |
 | M10 | Dependency bot, plan: `deps.toml` with overrides per repository, `uses:` references, releases with a minimum age, `pult deps` (read-only) | §2.7, §14 | M8 | 6 | done |
 | M11 | Dependency bot, pull requests: `pult deps --apply` opens, updates and closes them with the bot's own GitHub App | §14.6 | M10 | 7 | done |
+| M12 | Dashboard actions: approve and merge green bot pull requests, with a confirmation and a log | §13.5 | M9 | 8 | done |
 
 Waves: wave 1 runs M1, M2 and M3 in parallel on the M0 skeleton; wave 2 is M4 alone; wave 3 runs M5, M6 and M8 in
 parallel; wave 4 is M7.

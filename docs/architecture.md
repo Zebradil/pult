@@ -43,6 +43,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/generate.rs` | M4 | `pult owners generate` I/O: forge lookups, then `owners.rs` to write the file (spec §7.3). |
 | `src/adoption.rs` | M8 | `adoption.toml`, workflow scan, report building (spec §2.6, §12). |
 | `src/dashboard.rs`, `src/store/repositories.rs` | M9 | `dashboard.toml`, refresh, grouping and the stored snapshot (spec §13). |
+| `src/merge.rs`, `src/store/merges.rs` | M12 | Merging from the dashboard: what is offered, the checks before a merge, its log (spec §13.5). |
 | `src/deps.rs`, `src/deps/apply.rs` | M10, M11 | `deps.toml`, `uses:` references, the plan of updates and carrying it out (spec §2.7, §14). |
 
 ### 2.2 `pult-forge-github`
@@ -59,6 +60,7 @@ shared lines listed in §2.4. Files that do not exist yet are created by their o
 | `src/adoption.rs` | M8, extended by M10 | Files, releases, tag commits, open PRs (spec §12, §14). |
 | `src/bot.rs` | M11 | Branches, commits and pull requests of the dependency bot (spec §14.6). |
 | `src/overview.rs` | M9 | The GraphQL query behind the dashboard (spec §13.1). |
+| `src/merge.rs` | M12 | State, approval and merge of a pull request (spec §13.5). |
 | `src/app.rs` | M9 | GitHub App identity: the signed JWT and the installations (spec §2.2). |
 
 ### 2.3 `pult-cli`

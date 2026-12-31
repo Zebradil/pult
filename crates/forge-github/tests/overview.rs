@@ -23,7 +23,7 @@ fn repo(name: &str) -> String {
             {{"committedDate": "2026-12-01T10:00:00Z", "author": {{"name": "Alice"}}}}]}}}}}},
         "pullRequests": {{"totalCount": 1, "nodes": [
           {{"number": 7, "title": "Update x", "url": "https://github.com/{name}/pull/7",
-            "isDraft": false, "headRefName": "renovate/x", "isCrossRepository": false,
+            "isDraft": false, "headRefName": "renovate/x", "headRefOid": "c1", "isCrossRepository": false,
             "commits": {{"nodes": [{{"commit": {{"statusCheckRollup": {{"state": "SUCCESS"}}}}}}]}}}}]}},
         "object": {{"entries": [
           {{"name": "ci.yml", "type": "blob", "object": {{"text": "on: push", "isTruncated": false}}}},

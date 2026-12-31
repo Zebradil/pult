@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{Nanos, Store, conversion, opt_timestamp};
 use crate::dashboard::Row;
-use crate::domain::ConnectionId;
+use crate::domain::{ConnectionId, RepoName};
 
 /// How the last refresh of a connection went.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,6 +47,27 @@ impl Store {
             Ok(())
         })
         .with_context(|| format!("writing repositories of {}", connection.0))
+    }
+
+    /// Drop a pull request that was merged, so the page does not offer it until the next refresh.
+    pub fn remove_pull(
+        &self,
+        connection: &ConnectionId,
+        repo: &RepoName,
+        number: u64,
+    ) -> Result<()> {
+        self.write(|| {
+            let mut rows = self.repositories(connection)?;
+            let Some(row) = rows.iter_mut().find(|r| r.name == *repo) else {
+                return Ok(());
+            };
+            row.pulls.retain(|p| p.number != number);
+            self.conn.execute(
+                "UPDATE repositories SET data = ?3 WHERE connection = ?1 AND name = ?2",
+                params![connection.0, repo.0, serde_json::to_string(row)?],
+            )?;
+            Ok(())
+        })
     }
 
     /// Record a failed refresh; the rows of the last success stay. `error` is shown on the page.

@@ -20,6 +20,8 @@ type Slot<'a> = (&'a Connection, OnceCell<Result<Box<dyn Forge>, String>>);
 /// broken secret command runs once, not once per forge call.
 pub struct Forges<'a> {
     built: BTreeMap<&'a ConnectionId, Slot<'a>>,
+    /// Use the `write_app` of each connection.
+    writes: bool,
 }
 
 impl<'a> Forges<'a> {
@@ -30,6 +32,15 @@ impl<'a> Forges<'a> {
                 .iter()
                 .map(|(id, c)| (id, (c, OnceCell::new())))
                 .collect(),
+            writes: false,
+        }
+    }
+
+    /// The forges that merge (spec §13.5): each authenticated as the connection's `write_app`.
+    pub fn for_writes(config: &'a Config) -> Self {
+        Self {
+            writes: true,
+            ..Self::new(config)
         }
     }
 }
@@ -40,16 +51,25 @@ impl ForgeProvider for Forges<'_> {
             .built
             .get(id)
             .with_context(|| format!("unknown connection {:?}", id.0))?;
-        cell.get_or_init(|| build(id, connection).map_err(|e| format!("{e:#}")))
+        cell.get_or_init(|| build(id, connection, self.writes).map_err(|e| format!("{e:#}")))
             .as_deref()
             .map_err(|e| anyhow!("{e}"))
     }
 }
 
-fn build(id: &ConnectionId, connection: &Connection) -> Result<Box<dyn Forge>> {
+fn build(id: &ConnectionId, connection: &Connection, writes: bool) -> Result<Box<dyn Forge>> {
     let url = &connection.api_url;
     let ForgeKind::Github = connection.forge;
-    Ok(Box::new(match connection.identity()? {
+    let identity = match writes {
+        true => Identity::App(
+            connection
+                .write_app
+                .as_ref()
+                .with_context(|| format!("connection {} has no `write_app`", id.0))?,
+        ),
+        false => connection.identity()?,
+    };
+    Ok(Box::new(match identity {
         Identity::Token(token) => {
             let token = token
                 .resolve()
