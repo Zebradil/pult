@@ -119,7 +119,7 @@ A secret is an inline table with exactly one key. A plain string where a secret 
 | `{ file = "~/.config/pult/token" }` | The file's content, surrounding whitespace trimmed; `~/` expands to `$HOME`; empty is an error. |
 | `{ command = ["gh", "auth", "token", "--user", "alice"] }` | The command's stdout, trimmed. Run without a shell, 30 s timeout, which also covers reading its output: a background process the command leaves holding stdout open makes it an error. stderr is discarded, because it can hold the secret. An error names the program and its exit status, never its arguments or output. |
 
-A secret is resolved at most once per process (`pult serve`: per refresh) and only when a forge call needs it: `pult triage --json` and
+A secret is resolved at most once per process (`pult serve`: per refresh and per merge request) and only when a forge call needs it: `pult triage --json` and
 `pult inbox --json` never resolve one. Secret values never reach stdout, stderr, logs, the store or `--json`.
 Pinning the login in the `command` form matters: with two gh accounts, a switched active account would make pult
 read another inbox and see every thread as new.
