@@ -128,8 +128,8 @@ impl Forge for GitHub {
         bot::branch(&self.client, repo, branch)
     }
 
-    fn has_conflict(&self, repo: &RepoName, number: u64) -> Result<Option<bool>> {
-        bot::has_conflict(&self.client, repo, number)
+    fn needs_rebuild(&self, repo: &RepoName, number: u64) -> Result<Option<bool>> {
+        bot::needs_rebuild(&self.client, repo, number)
     }
 
     fn write_branch(&self, repo: &RepoName, write: &BranchWrite<'_>) -> Result<()> {

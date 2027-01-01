@@ -336,9 +336,10 @@ pub trait Forge: Send + Sync {
         Err(not_supported())
     }
 
-    /// Whether the pull request has a conflict with its base; `None` while the forge is still
-    /// working that out.
-    fn has_conflict(&self, _repo: &RepoName, _number: u64) -> Result<Option<bool>> {
+    /// Whether the pull request can only be merged after its branch is made again from its base: it
+    /// has a conflict, or it lacks commits of the base where the branch rules require them. `None`
+    /// while the forge is still working that out.
+    fn needs_rebuild(&self, _repo: &RepoName, _number: u64) -> Result<Option<bool>> {
         Err(not_supported())
     }
 
