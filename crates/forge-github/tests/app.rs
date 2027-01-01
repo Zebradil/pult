@@ -477,21 +477,22 @@ fn finds_declined_pull_requests_on_every_page() {
 }
 
 #[test]
-fn waits_for_the_conflict_state_but_not_forever() {
+fn waits_for_the_merge_state_but_not_forever() {
     let server = MockServer::start();
     let github = bot(&server);
     let repo = RepoName("alice/a".into());
     let states = [
-        (1, "false", Some(true)),
-        (2, "true", Some(false)),
-        (3, "null", None),
+        (1, "false", "dirty", Some(true)),
+        (2, "true", "behind", Some(true)),
+        (3, "true", "blocked", Some(false)),
+        (4, "null", "unknown", None),
     ];
-    for (number, mergeable, conflict) in states {
+    for (number, mergeable, state, outdated) in states {
         answer(
             &server,
             &format!("/repos/alice/a/pulls/{number}"),
-            format!(r#"{{"mergeable": {mergeable}}}"#),
+            format!(r#"{{"mergeable": {mergeable}, "mergeable_state": "{state}"}}"#),
         );
-        assert_eq!(github.has_conflict(&repo, number).unwrap(), conflict);
+        assert_eq!(github.is_outdated(&repo, number).unwrap(), outdated);
     }
 }

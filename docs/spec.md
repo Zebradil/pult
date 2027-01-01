@@ -948,9 +948,10 @@ incomplete plan would look finished. A repository whose last reference is gone i
 
 - **Open:** a branch with one commit on top of the default branch, made through the API so that GitHub signs it, and a
   pull request.
-- **Update:** when the planned versions change or the pull request has a conflict, the branch gets a new commit in place of
-  the old one. Otherwise nothing is written. When GitHub has not worked out within 3 seconds whether there is a conflict,
-  the output says so and the next run looks again.
+- **Update:** when the planned versions change, the pull request has a conflict, or its branch lacks commits of the default
+  branch and the branch rules require it to be up to date, the branch gets a new commit in place of the old one. Otherwise
+  nothing is written. When GitHub has not worked out within 3 seconds whether one of the last two holds, the output says so
+  and the next run looks again.
 - **Close:** when its updates are no longer planned, the branch is deleted, and GitHub closes the pull request with it. If
   that fails, the pull request is still open and the next run tries again.
 - **Skip:** a version is not proposed again after a person closed a pull request for it without a merge, whatever group

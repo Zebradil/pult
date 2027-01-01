@@ -37,7 +37,7 @@ pub enum Done {
     Updated,
     /// Nothing to do.
     Unchanged,
-    /// Nothing written: the forge has not worked out yet whether it has a conflict.
+    /// Nothing written: the forge has not worked out yet whether it is outdated.
     Pending,
     /// Nothing is left to update.
     Closed,
@@ -259,7 +259,7 @@ fn apply_one(
         if let Some(p) = &known
             && read_marks(&p.body).as_ref() == Some(&marks(&updates))
         {
-            let done = match forge.has_conflict(repo, p.number)? {
+            let done = match forge.is_outdated(repo, p.number)? {
                 Some(false) => Some(Done::Unchanged),
                 None => Some(Done::Pending),
                 Some(true) => None,

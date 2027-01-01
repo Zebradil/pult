@@ -33,7 +33,7 @@ pub enum Call {
     Files(RepoName),
     DeclinedPulls(RepoName),
     Branch(RepoName, String),
-    HasConflict(RepoName, u64),
+    IsOutdated(RepoName, u64),
     WriteBranch(RepoName, String),
     DeleteBranch(RepoName, String),
     CreatePull(RepoName, String),
@@ -58,7 +58,7 @@ pub struct FakePull {
     pub merged: bool,
     /// pult closed it, by deleting its branch.
     pub closed_by_pult: bool,
-    pub conflict: Option<bool>,
+    pub outdated: Option<bool>,
 }
 
 /// What [`FakeForge`] was asked to write; tests change it to play the other side.
@@ -278,9 +278,9 @@ impl Forge for FakeForge {
         Ok(written.branches.get(&key).map(|(_, head)| head.clone()))
     }
 
-    fn has_conflict(&self, repo: &RepoName, number: u64) -> Result<Option<bool>> {
-        self.record(Call::HasConflict(repo.clone(), number))?;
-        Ok(self.written.lock().unwrap().pulls[number as usize - 1].conflict)
+    fn is_outdated(&self, repo: &RepoName, number: u64) -> Result<Option<bool>> {
+        self.record(Call::IsOutdated(repo.clone(), number))?;
+        Ok(self.written.lock().unwrap().pulls[number as usize - 1].outdated)
     }
 
     fn write_branch(&self, repo: &RepoName, write: &BranchWrite<'_>) -> Result<()> {
@@ -296,7 +296,7 @@ impl Forge for FakeForge {
         written.branches.insert(key, (write.files.to_vec(), head));
         for p in &mut written.pulls {
             if p.repo == *repo && p.branch == write.branch {
-                p.conflict = Some(false);
+                p.outdated = Some(false);
             }
         }
         Ok(())
@@ -334,7 +334,7 @@ impl Forge for FakeForge {
             open: true,
             merged: false,
             closed_by_pult: false,
-            conflict: Some(false),
+            outdated: Some(false),
         });
         Ok(format!("https://example.test/{}", written.pulls.len()))
     }

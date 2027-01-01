@@ -128,6 +128,7 @@ struct Actor {
 struct Pull {
     /// `null` while GitHub computes it.
     mergeable: Option<bool>,
+    mergeable_state: String,
 }
 
 #[derive(Deserialize)]
@@ -249,23 +250,26 @@ pub(crate) fn branch(client: &Client, repo: &RepoName, branch: &str) -> Result<O
 /// Seconds between two looks at a conflict state GitHub is still computing.
 const RETRIES: [u64; 2] = [1, 2];
 
-pub(crate) fn has_conflict(client: &Client, repo: &RepoName, number: u64) -> Result<Option<bool>> {
+pub(crate) fn is_outdated(client: &Client, repo: &RepoName, number: u64) -> Result<Option<bool>> {
     let look = || -> Result<Option<bool>> {
         let pull: Pull = client
             .get_json(&format!("{}/pulls/{number}", base(repo)))?
             .with_context(|| format!("{}#{number} is gone", repo.0))?;
-        Ok(pull.mergeable.map(|m| !m))
+        // `behind` only where the branch rules require an up-to-date branch.
+        Ok(pull
+            .mergeable
+            .map(|m| !m || pull.mergeable_state == "behind"))
     };
     // The first look makes GitHub start.
-    let mut conflict = look()?;
+    let mut outdated = look()?;
     for seconds in RETRIES {
-        if conflict.is_some() {
+        if outdated.is_some() {
             break;
         }
         std::thread::sleep(Duration::from_secs(seconds));
-        conflict = look()?;
+        outdated = look()?;
     }
-    Ok(conflict)
+    Ok(outdated)
 }
 
 pub(crate) fn write_branch(

@@ -90,7 +90,7 @@ fn render(plans: &[RepoPlan]) -> String {
                 Done::Opened => "opened",
                 Done::Updated => "updated",
                 Done::Unchanged => "already up to date",
-                Done::Pending => "unchanged, GitHub is still checking it for conflicts",
+                Done::Pending => "unchanged, GitHub is still checking whether it can be merged",
                 Done::Closed => "closed, nothing left to update",
                 Done::Foreign => "left alone, its branch is gone or someone else pushed to it",
                 Done::Skipped => "skipped, closed earlier without a merge",
