@@ -486,13 +486,14 @@ fn waits_for_the_merge_state_but_not_forever() {
         (2, "true", "behind", Some(true)),
         (3, "true", "blocked", Some(false)),
         (4, "null", "unknown", None),
+        (5, "true", "unknown", None),
     ];
-    for (number, mergeable, state, outdated) in states {
+    for (number, mergeable, state, needed) in states {
         answer(
             &server,
             &format!("/repos/alice/a/pulls/{number}"),
             format!(r#"{{"mergeable": {mergeable}, "mergeable_state": "{state}"}}"#),
         );
-        assert_eq!(github.is_outdated(&repo, number).unwrap(), outdated);
+        assert_eq!(github.needs_rebuild(&repo, number).unwrap(), needed);
     }
 }

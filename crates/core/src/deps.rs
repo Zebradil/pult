@@ -1345,7 +1345,7 @@ mod tests {
         );
         assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
 
-        forge.written.lock().unwrap().pulls[0].outdated = Some(true);
+        forge.written.lock().unwrap().pulls[0].needs_rebuild = Some(true);
         assert_eq!(run(&forge), ["group/actions/non-major Updated 1"]);
         assert_eq!(run(&forge), ["group/actions/non-major Unchanged 1"]);
     }
@@ -1569,7 +1569,7 @@ mod tests {
     #[test]
     fn an_unknown_state_is_not_called_unchanged() {
         let forge = with_open_pull();
-        forge.written.lock().unwrap().pulls[0].outdated = None;
+        forge.written.lock().unwrap().pulls[0].needs_rebuild = None;
         assert_eq!(run(&forge), ["group/actions/non-major Pending 1"]);
     }
 }

@@ -128,8 +128,8 @@ impl Forge for GitHub {
         bot::branch(&self.client, repo, branch)
     }
 
-    fn is_outdated(&self, repo: &RepoName, number: u64) -> Result<Option<bool>> {
-        bot::is_outdated(&self.client, repo, number)
+    fn needs_rebuild(&self, repo: &RepoName, number: u64) -> Result<Option<bool>> {
+        bot::needs_rebuild(&self.client, repo, number)
     }
 
     fn write_branch(&self, repo: &RepoName, write: &BranchWrite<'_>) -> Result<()> {

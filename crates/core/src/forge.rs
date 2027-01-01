@@ -335,7 +335,7 @@ pub trait Forge: Send + Sync {
     /// Whether the pull request can only be merged after its branch is made again from its base: it
     /// has a conflict, or it lacks commits of the base where the branch rules require them. `None`
     /// while the forge is still working that out.
-    fn is_outdated(&self, _repo: &RepoName, _number: u64) -> Result<Option<bool>> {
+    fn needs_rebuild(&self, _repo: &RepoName, _number: u64) -> Result<Option<bool>> {
         Err(not_supported())
     }
 
