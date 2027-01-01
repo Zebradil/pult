@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7](https://github.com/Zebradil/pult/compare/v0.1.6...v0.1.7) (2027-01-01)
+
+
+### Fixes
+
+* **deps:** rebuild a pull request that is behind its base ([#43](https://github.com/Zebradil/pult/issues/43)) ([0187b12](https://github.com/Zebradil/pult/commit/0187b1295a6b65c4fb80e16c92edfe2d702377bb))
+* **serve:** do not offer pull requests that are behind their base ([#42](https://github.com/Zebradil/pult/issues/42)) ([10ebd66](https://github.com/Zebradil/pult/commit/10ebd66377785d99508221d9f2b4dd321f88df15))
+
 ## [0.1.6](https://github.com/Zebradil/pult/compare/v0.1.5...v0.1.6) (2026-12-31)
 
 
