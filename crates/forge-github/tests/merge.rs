@@ -1,5 +1,7 @@
 //! Approving and merging against a mocked GitHub (spec §13.5). Fixtures are synthetic.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use httpmock::Mock;
 use httpmock::prelude::*;
 use pult_core::domain::RepoName;
@@ -39,9 +41,49 @@ fn target<'a>(server: &'a MockServer, squash: bool, merged: bool) -> Mock<'a> {
     graphql(server, "squashMergeAllowed", variables, &reply)
 }
 
+/// GitHub's answer about `example/app#7`.
+fn state(state: &str, author: &str, mergeable: &str, status: &str) -> String {
+    format!(
+        r#"{{"data": {{"repository": {{"pullRequest": {{
+            "state": "{state}", "mergeable": "{mergeable}", "author": {author},
+            "number": 7, "title": "Update x", "url": "https://github.com/example/app/pull/7",
+            "isDraft": false, "headRefName": "renovate/x", "headRefOid": "c1",
+            "isCrossRepository": false, "mergeStateStatus": "{status}",
+            "commits": {{"nodes": [{{"commit": {{"statusCheckRollup": {{"state": "SUCCESS"}}}}}}]}}
+        }}}}}}}}"#
+    )
+}
+
+#[test]
+fn looks_again_until_both_states_are_known() {
+    for first in [("MERGEABLE", "UNKNOWN"), ("UNKNOWN", "BLOCKED")] {
+        let server = MockServer::start();
+        let bot = r#"{"__typename": "Bot"}"#;
+        let early = state("OPEN", bot, first.0, first.1);
+        let settled = state("OPEN", bot, "MERGEABLE", "BEHIND");
+        let looks = AtomicUsize::new(0);
+        let asked = server.mock(|when, then| {
+            when.method(POST).path("/graphql");
+            then.respond_with(move |_: &HttpMockRequest| {
+                let body = match looks.fetch_add(1, Ordering::SeqCst) {
+                    0 => &early,
+                    _ => &settled,
+                };
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(body.as_str())
+                    .build()
+            });
+        });
+        let got = github(&server).merge_state(&app(), 7).unwrap().unwrap();
+        assert_eq!((got.conflict, got.pull.behind), (Some(false), true));
+        asked.assert_calls(2);
+    }
+}
+
 #[test]
 fn reads_what_decides_about_a_merge() {
-    for (state, author, mergeable, status, want, calls) in [
+    for (open, author, mergeable, status, want, calls) in [
         (
             "OPEN",
             r#"{"__typename": "Bot"}"#,
@@ -69,15 +111,7 @@ fn reads_what_decides_about_a_merge() {
         ),
     ] {
         let server = MockServer::start();
-        let reply = format!(
-            r#"{{"data": {{"repository": {{"pullRequest": {{
-                "state": "{state}", "mergeable": "{mergeable}", "author": {author},
-                "number": 7, "title": "Update x", "url": "https://github.com/example/app/pull/7",
-                "isDraft": false, "headRefName": "renovate/x", "headRefOid": "c1",
-                "isCrossRepository": false, "mergeStateStatus": "{status}",
-                "commits": {{"nodes": [{{"commit": {{"statusCheckRollup": {{"state": "SUCCESS"}}}}}}]}}
-            }}}}}}}}"#
-        );
+        let reply = state(open, author, mergeable, status);
         let asked = graphql(&server, "headRefOid", r#"{"number": 7}"#, &reply);
         let got = github(&server).merge_state(&app(), 7).unwrap().unwrap();
         asked.assert_calls(calls);

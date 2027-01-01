@@ -872,7 +872,8 @@ The pull requests are merged one after another. For each, pult:
 
 1. checks that the stored snapshot still offers it at the confirmed commit, so nothing outside the `scope` can be merged;
 2. asks GitHub again: it must be open, at that commit, opened by a bot, without a conflict, and still selectable. While
-   GitHub works out whether it can be merged, as after another merge in the repository, pult waits up to 3 seconds;
+   GitHub works out whether it can be merged, as after another merge in the repository, pult looks again after 1 and 2
+   seconds, and then goes on;
 3. approves that commit as the `write_app`;
 4. merges by squash, or by rebase or a merge commit where the repository does not allow squash. GitHub refuses when the
    head is no longer that commit. A refused merge is tried once more after 3 seconds, because GitHub may not count the

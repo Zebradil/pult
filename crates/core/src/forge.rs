@@ -204,7 +204,8 @@ pub struct MergeState {
     pub open: bool,
     /// A bot opened it.
     pub by_bot: bool,
-    /// It has a conflict with its base; `None` while the forge is still working that out.
+    /// It has a conflict with its base; `None` while the forge is still working out whether it can be
+    /// merged, and then `pull.behind` is not known either.
     pub conflict: Option<bool>,
 }
 

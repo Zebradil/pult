@@ -181,7 +181,7 @@ pub(crate) struct Pull {
     head_ref_name: String,
     head_ref_oid: String,
     is_cross_repository: bool,
-    merge_state_status: String,
+    pub(crate) merge_state_status: String,
     commits: Commits,
 }
 

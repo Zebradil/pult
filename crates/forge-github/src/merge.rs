@@ -95,9 +95,11 @@ pub(crate) fn merge_state(
             .map(|p| MergeState {
                 open: p.state == "OPEN",
                 by_bot: p.author.is_some_and(|a| a.kind == "Bot"),
-                conflict: match p.mergeable.as_str() {
-                    "CONFLICTING" => Some(true),
-                    "MERGEABLE" => Some(false),
+                conflict: match (p.mergeable.as_str(), p.pull.merge_state_status.as_str()) {
+                    ("CONFLICTING", _) => Some(true),
+                    // Two fields, so one may be known before the other.
+                    (_, "UNKNOWN") => None,
+                    ("MERGEABLE", _) => Some(false),
                     _ => None,
                 },
                 pull: pull(p.pull),
