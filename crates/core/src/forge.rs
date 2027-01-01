@@ -190,6 +190,9 @@ pub struct PullOverview {
     /// SHA of the head commit; empty in a row stored before pult read it.
     #[serde(default)]
     pub head: String,
+    /// The branch lacks commits of its base, and the repository refuses to merge it like that.
+    #[serde(default)]
+    pub behind: bool,
 }
 
 /// A pull request as it is right before a merge (spec §13.5).

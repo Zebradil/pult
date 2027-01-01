@@ -27,8 +27,7 @@ fn graphql<'a>(server: &'a MockServer, part: &str, variables: &str, reply: &str)
 
 const APPROVAL: &str = r#"{"id": "P7", "commit": "c1"}"#;
 const DONE: &str = r#"{"data": {}}"#;
-const REFUSED: &str =
-    r#"{"data": {"x": null}, "errors": [{"type": "UNPROCESSABLE", "message": "Not today"}]}"#;
+const REFUSED: &str = r#"{"data": {"x": null}, "errors": [{"type": "UNPROCESSABLE", "message": "Not today\n\nNor tomorrow"}]}"#;
 
 /// What pult asks before it writes to `example/app#7`.
 fn target<'a>(server: &'a MockServer, squash: bool, merged: bool) -> Mock<'a> {
@@ -42,20 +41,32 @@ fn target<'a>(server: &'a MockServer, squash: bool, merged: bool) -> Mock<'a> {
 
 #[test]
 fn reads_what_decides_about_a_merge() {
-    for (state, author, mergeable, want) in [
+    for (state, author, mergeable, status, want, calls) in [
         (
             "OPEN",
             r#"{"__typename": "Bot"}"#,
             "MERGEABLE",
-            (true, true, Some(false)),
+            "BEHIND",
+            (true, true, Some(false), true),
+            1,
         ),
         (
             "MERGED",
             r#"{"__typename": "User"}"#,
             "CONFLICTING",
-            (false, false, Some(true)),
+            "DIRTY",
+            (false, false, Some(true), false),
+            1,
         ),
-        ("CLOSED", "null", "UNKNOWN", (false, false, None)),
+        // Asked again, but not forever.
+        (
+            "CLOSED",
+            "null",
+            "UNKNOWN",
+            "UNKNOWN",
+            (false, false, None, false),
+            3,
+        ),
     ] {
         let server = MockServer::start();
         let reply = format!(
@@ -63,13 +74,14 @@ fn reads_what_decides_about_a_merge() {
                 "state": "{state}", "mergeable": "{mergeable}", "author": {author},
                 "number": 7, "title": "Update x", "url": "https://github.com/example/app/pull/7",
                 "isDraft": false, "headRefName": "renovate/x", "headRefOid": "c1",
-                "isCrossRepository": false,
+                "isCrossRepository": false, "mergeStateStatus": "{status}",
                 "commits": {{"nodes": [{{"commit": {{"statusCheckRollup": {{"state": "SUCCESS"}}}}}}]}}
             }}}}}}}}"#
         );
-        graphql(&server, "headRefOid", r#"{"number": 7}"#, &reply);
+        let asked = graphql(&server, "headRefOid", r#"{"number": 7}"#, &reply);
         let got = github(&server).merge_state(&app(), 7).unwrap().unwrap();
-        assert_eq!((got.open, got.by_bot, got.conflict), want);
+        asked.assert_calls(calls);
+        assert_eq!((got.open, got.by_bot, got.conflict, got.pull.behind), want);
         assert_eq!(got.pull.head, "c1");
         assert_eq!(got.pull.checks, Some(Checks::Passing));
     }
@@ -117,7 +129,7 @@ fn tries_a_refused_merge_twice_unless_it_worked_after_all() {
             false => {
                 let e = format!("{:#}", anyhow::Error::from(got.unwrap_err()));
                 assert!(e.contains("the merge is not confirmed"), "{e}");
-                assert!(e.contains("Not today"), "{e}");
+                assert!(e.contains("Not today: Nor tomorrow"), "{e}");
             }
         }
     }

@@ -9,7 +9,7 @@ use pult_core::forge::{ForgeError, MergeState, Result};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::bot::{Found, ask};
+use crate::bot::{Found, RETRIES, ask};
 use crate::client::Client;
 use crate::overview::{Pull, pull, pull_fields};
 
@@ -87,20 +87,33 @@ pub(crate) fn merge_state(
     repo: &RepoName,
     number: u64,
 ) -> Result<Option<MergeState>> {
-    let found: Found<WithPull<State>> = ask(client, repo, STATE, json!({"number": number}))?;
-    Ok(found
-        .repository
-        .and_then(|r| r.pull_request)
-        .map(|p| MergeState {
-            open: p.state == "OPEN",
-            by_bot: p.author.is_some_and(|a| a.kind == "Bot"),
-            conflict: match p.mergeable.as_str() {
-                "CONFLICTING" => Some(true),
-                "MERGEABLE" => Some(false),
-                _ => None,
-            },
-            pull: pull(p.pull),
-        }))
+    let look = || -> Result<Option<MergeState>> {
+        let found: Found<WithPull<State>> = ask(client, repo, STATE, json!({"number": number}))?;
+        Ok(found
+            .repository
+            .and_then(|r| r.pull_request)
+            .map(|p| MergeState {
+                open: p.state == "OPEN",
+                by_bot: p.author.is_some_and(|a| a.kind == "Bot"),
+                conflict: match p.mergeable.as_str() {
+                    "CONFLICTING" => Some(true),
+                    "MERGEABLE" => Some(false),
+                    _ => None,
+                },
+                pull: pull(p.pull),
+            }))
+    };
+    let mut state = look()?;
+    // A merge a moment ago makes GitHub work it out again for the others of the repository. Until
+    // then it does not say that a branch is behind, and the approval would be given for nothing.
+    for seconds in RETRIES {
+        if !state.as_ref().is_some_and(|s| s.conflict.is_none()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(seconds));
+        state = look()?;
+    }
+    Ok(state)
 }
 
 /// Before the second try: GitHub may not count the approval yet, or still be busy with the base a

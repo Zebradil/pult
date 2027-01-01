@@ -246,8 +246,8 @@ pub(crate) fn branch(client: &Client, repo: &RepoName, branch: &str) -> Result<O
     Ok(Some(BranchHead { commit: sha, own }))
 }
 
-/// Seconds between two looks at a conflict state GitHub is still computing.
-const RETRIES: [u64; 2] = [1, 2];
+/// Seconds between two looks at a state GitHub is still computing.
+pub(crate) const RETRIES: [u64; 2] = [1, 2];
 
 pub(crate) fn has_conflict(client: &Client, repo: &RepoName, number: u64) -> Result<Option<bool>> {
     let look = || -> Result<Option<bool>> {

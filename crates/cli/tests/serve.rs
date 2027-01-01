@@ -129,6 +129,7 @@ fn serves_the_refreshed_snapshot_and_stops_on_sigterm() {
 fn merges_what_the_user_confirmed() {
     const PULL: &str = r#""number": 7, "title": "Update x", "url": "https://github.com/example/app/pull/7",
         "isDraft": false, "headRefName": "renovate/x", "headRefOid": "c1", "isCrossRepository": false,
+        "mergeStateStatus": "BLOCKED",
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}"#;
     let github = MockServer::start();
     let graphql = |token: &str, part: &str, body: String| {

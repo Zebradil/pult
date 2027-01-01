@@ -863,14 +863,16 @@ the address must log in and set the header, or remove it. A request with the hea
 read-only page.
 
 A pull request can be selected when it is an update or a release (§13.4), not a draft, and its checks pass; no checks at all
-is not a pass. The selection leads to a page that lists it again with the commits, and only its button merges. That
+is not a pass. Where the branch rules require branches to be up to date, one that lacks commits of its base shows `behind`
+and cannot be selected: GitHub would refuse the merge after the approval. The selection leads to a page that lists it again with the commits, and only its button merges. That
 `POST` must come from pult's own page: `Sec-Fetch-Site: same-origin`, or an `Origin` that matches `Host` in a browser that
 does not send the former. Anything else gets 403.
 
 The pull requests are merged one after another. For each, pult:
 
 1. checks that the stored snapshot still offers it at the confirmed commit, so nothing outside the `scope` can be merged;
-2. asks GitHub again: it must be open, at that commit, opened by a bot, without a conflict, and still selectable;
+2. asks GitHub again: it must be open, at that commit, opened by a bot, without a conflict, and still selectable. While
+   GitHub works out whether it can be merged, as after another merge in the repository, pult waits up to 3 seconds;
 3. approves that commit as the `write_app`;
 4. merges by squash, or by rebase or a merge commit where the repository does not allow squash. GitHub refuses when the
    head is no longer that commit. A refused merge is tried once more after 3 seconds, because GitHub may not count the

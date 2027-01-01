@@ -20,7 +20,7 @@ const PAGE: usize = 10;
 /// What [`Pull`] reads; [`crate::merge`] asks for the same.
 macro_rules! pull_fields {
     () => {
-        "number title url isDraft headRefName headRefOid isCrossRepository
+        "number title url isDraft headRefName headRefOid isCrossRepository mergeStateStatus
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
     };
 }
@@ -181,6 +181,7 @@ pub(crate) struct Pull {
     head_ref_name: String,
     head_ref_oid: String,
     is_cross_repository: bool,
+    merge_state_status: String,
     commits: Commits,
 }
 
@@ -340,7 +341,17 @@ pub(crate) fn answer<T: DeserializeOwned>(
 
 /// The error for an answer that is no use.
 pub(crate) fn failed(errors: &[Error]) -> ForgeError {
-    let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+    let messages: Vec<String> = errors
+        .iter()
+        // A refused merge has a line per broken rule.
+        .map(|e| {
+            e.message
+                .lines()
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(": ")
+        })
+        .collect();
     anyhow!("GraphQL query failed: {}", messages.join("; ")).into()
 }
 
@@ -438,6 +449,8 @@ pub(crate) fn pull(p: Pull) -> PullOverview {
         draft: p.is_draft,
         checks: head.and_then(|h| checks(h.commit.status_check_rollup)),
         head: p.head_ref_oid,
+        // Only where the branch rules require an up-to-date branch; elsewhere GitHub does not say it.
+        behind: p.merge_state_status == "BEHIND",
     }
 }
 
