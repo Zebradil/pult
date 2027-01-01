@@ -206,6 +206,9 @@ fn pull(s: &Section, r: &Row, p: &PullOverview, title: bool) -> Markup {
             (checks(p.checks)) " " (link(&p.url, &format!("#{}", p.number)))
             @if title { " " (p.title) }
             @if p.draft { " " span.tag { "draft" } }
+            @if p.behind {
+                " " span.tag title="Cannot merge: the branch has to be up to date with its base" { "behind" }
+            }
         }
     }
 }
@@ -221,7 +224,7 @@ fn updates(s: &Section, r: &Row, pulls: &[&PullOverview]) -> Markup {
     let counts = states.map(|c| (pulls.iter().filter(|p| p.checks == c).count(), look(c)));
     html! {
         @if !pulls.is_empty() {
-            details.updates open[s.merges && pulls.iter().any(|p| merge::offered(p))] {
+            details.updates open[s.merges && pulls.iter().any(|p| merge::offered(p) || p.behind)] {
                 summary {
                     @for (n, look) in counts.iter().filter(|(n, _)| *n > 0) {
                         span class=(look.class) { (n) " " (look.label) } " "
@@ -299,6 +302,7 @@ mod tests {
                 draft: false,
                 checks: None,
                 head: "c1".into(),
+                behind: false,
             }],
             libraries: Vec::new(),
         }
@@ -339,11 +343,16 @@ mod tests {
             checks: Some(Checks::Failing),
             ..green.clone()
         };
+        let behind = PullOverview {
+            number: 9,
+            behind: true,
+            ..green.clone()
+        };
         let mut section = Section {
             connection: ConnectionId("gh".into()),
             refresh: Refresh::default(),
             rows: vec![Row {
-                pulls: vec![green, red],
+                pulls: vec![green, red, behind],
                 ..row("example/app", "t")
             }],
             merges: true,
@@ -354,6 +363,7 @@ mod tests {
         let html = render(&section);
         assert_eq!(html.matches("type=\"checkbox\"").count(), 1, "{html}");
         assert!(html.contains("value=\"gh/example/app/7/c1\""), "{html}");
+        assert!(html.contains(">behind<"), "says why it cannot be selected");
         section.merges = false;
         let html = render(&section);
         assert!(

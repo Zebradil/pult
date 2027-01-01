@@ -319,6 +319,7 @@ mod tests {
             draft: false,
             checks: Some(Checks::Passing),
             head: "c1".into(),
+            behind: false,
         }
     }
 

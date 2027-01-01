@@ -24,6 +24,7 @@ fn repo(name: &str) -> String {
         "pullRequests": {{"totalCount": 1, "nodes": [
           {{"number": 7, "title": "Update x", "url": "https://github.com/{name}/pull/7",
             "isDraft": false, "headRefName": "renovate/x", "headRefOid": "c1", "isCrossRepository": false,
+            "mergeStateStatus": "BLOCKED",
             "commits": {{"nodes": [{{"commit": {{"statusCheckRollup": {{"state": "SUCCESS"}}}}}}]}}}}]}},
         "object": {{"entries": [
           {{"name": "ci.yml", "type": "blob", "object": {{"text": "on: push", "isTruncated": false}}}},
@@ -45,6 +46,14 @@ fn one(from: &str, to: &str) -> Overview {
         ));
     });
     github(&server).overview(&scope(&["example/app"])).unwrap()
+}
+
+#[test]
+fn a_branch_is_behind_only_where_that_blocks_the_merge() {
+    for (status, behind) in [("BEHIND", true), ("BLOCKED", false), ("UNKNOWN", false)] {
+        let got = one("BLOCKED", status);
+        assert_eq!(got.repositories[0].pulls[0].behind, behind, "{status}");
+    }
 }
 
 #[test]

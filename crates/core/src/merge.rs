@@ -55,12 +55,13 @@ impl FromStr for Shown {
     }
 }
 
-/// Whether the page offers to merge `pull`: a ready update or release whose checks pass. No checks
-/// at all is not a pass.
+/// Whether the page offers to merge `pull`: a ready update or release whose checks pass and that its
+/// repository would take. No checks at all is not a pass.
 pub fn offered(pull: &PullOverview) -> bool {
     PullKind::of(pull) != PullKind::Other
         && !pull.draft
         && pull.checks == Some(Checks::Passing)
+        && !pull.behind
         && !pull.head.is_empty()
 }
 
@@ -126,6 +127,10 @@ fn merge_one(forges: &dyn ForgeProvider, shown: &Shown) -> Result<()> {
     ensure!(state.by_bot, "a person opened it");
     ensure!(state.conflict != Some(true), "it has a conflict");
     ensure!(
+        !state.pull.behind,
+        "its branch is behind its base, and the repository requires it to be up to date"
+    );
+    ensure!(
         offered(&state.pull),
         "it is a draft or its checks do not pass"
     );
@@ -149,6 +154,7 @@ mod tests {
             draft: false,
             checks: Some(Checks::Passing),
             head: format!("c{number}"),
+            behind: false,
         }
     }
 
@@ -233,6 +239,7 @@ mod tests {
         assert!(!with(&|p| p.checks = None));
         assert!(!with(&|p| p.checks = Some(Checks::Pending)));
         assert!(!with(&|p| p.checks = Some(Checks::Failing)));
+        assert!(!with(&|p| p.behind = true));
         assert!(!with(&|p| p.head.clear()), "stored by an older pult");
     }
 
@@ -303,11 +310,12 @@ mod tests {
     #[test]
     fn asks_the_forge_again_before_it_merges() {
         type Change = fn(&mut MergeState);
-        let cases: [(Change, &str); 6] = [
+        let cases: [(Change, &str); 7] = [
             (|s| s.open = false, "no longer open"),
             (|s| s.pull.head = "pushed".into(), "new commits"),
             (|s| s.by_bot = false, "a person"),
             (|s| s.conflict = Some(true), "conflict"),
+            (|s| s.pull.behind = true, "behind its base"),
             (|s| s.pull.checks = Some(Checks::Failing), "checks"),
             (|s| s.pull.draft = true, "draft"),
         ];
